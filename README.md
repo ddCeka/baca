@@ -1,48 +1,112 @@
 # Baca
 
-A terminal user interface (TUI) EPUB reader written in Rust.
+A terminal user interface (TUI) EPUB reader written in Rust, tailored for Termux.
 
 ## Features
 
-- Browse and select EPUB files from the current directory
-- Read EPUB content with proper formatting
-- Navigate between parts
-- Scroll through content
-- Preserve text formatting (paragraphs, emphasis, quotes, etc.)
-- Debug mode for troubleshooting text formatting issues
+- **Library Browser**: Automatically scans your books directory (`~/doc/books` by default) and tracks last-read dates.
+- **Direct File Opening**: Open any `.epub` file or directory directly from the command line.
+- **Persistent Bookmarks**: Automatically saves your chapter, scroll position, and font scale per book.
+- **Typography & Layout Controls**: Adjust text width/scale, margins, line spacing, paragraph spacing, and full text justification on the fly.
+- **In-Chapter Search**: Live search with match highlighting, match counter, next/previous navigation, and case-sensitivity toggle.
+- **Base16 Themes**: Built-in **Dark**, **Light**, and **AMOLED** (true black for OLED screens) presets, plus support for custom Base16 palettes.
+- **Debug Mode**: Inspect raw chapter XHTML/content directly inside the reader.
 
-## Installation
+## Installation (Termux)
 
-1. Make sure you have Rust installed (https://rustup.rs/)
-2. Clone this repository
-3. Build the project:
+1. Install Rust in Termux:
+   ```bash
+   pkg update && pkg install rust
+   ```
+2. Clone this repository and enter the directory:
+   ```bash
+   git clone https://github.com/ddCeka/baca.git
+   cd baca
+   ```
+3. Build and install:
    ```bash
    cargo build --release
+   cp target/release/baca \$PREFIX/bin/
    ```
 
 ## Usage
 
-1. Run the application:
-   ```bash
-   cargo run
-   ```
-2. **Create a `books` directory** in the same directory as the executable (where you run `cargo run` from). Place your `.epub` files inside this `books` directory.
-3. Use the following controls:
-   - `j`/`k`: Navigate file list or scroll content
-   - `h`/`l`: Navigate between parts
-   - `Tab`: Switch between file list and content view
-   - `Enter`: Select a file to read
-   - `d`: Toggle debug mode (in content view) to see raw text with visible special characters
-   - `q`: Quit the application
+```bash
+baca [OPTIONS] [PATH]
+```
+
+- `baca` — Opens the library browser using the configured `books_dir` (`~/doc/books` by default, created automatically on first run).
+- `baca book.epub` — Opens a specific `.epub` file directly in reader view.
+- `baca ~/downloads` — Scans a specific directory for `.epub` files.
+- `baca -d <DIR>` / `--books-dir <DIR>` — Launches with a custom books directory.
+- `baca -h` / `--help` — Displays CLI usage information.
+
+## Controls
+
+### Global
+
+| Key | Action |
+| :--- | :--- |
+| `t` | Cycle theme (`Dark` → `Light` → `AMOLED` → `Custom`) |
+| `Tab` / `b` | Toggle between Library and Reader views |
+| `q` | Quit application |
+
+### Library View
+
+| Key | Action |
+| :--- | :--- |
+| `j` / `Down` | Move selection down |
+| `k` / `Up` | Move selection up |
+| `Enter` | Open selected book |
+| `r` | Refresh book list |
+
+### Reader View
+
+| Key | Action |
+| :--- | :--- |
+| `j` / `Down` | Scroll down (accelerates when held) |
+| `k` / `Up` | Scroll up (accelerates when held) |
+| `Space` / `PageDown` | Scroll down 10 lines |
+| `PageUp` | Scroll up 10 lines |
+| `h` / `Left` | Previous chapter |
+| `l` / `Right` | Next chapter |
+| `+` / `=` | Increase text scale (narrows column & enlarges emphasis) |
+| `-` / `_` | Decrease text scale |
+| `0` | Reset text scale |
+| `a` | Toggle text justification |
+| `p` | Cycle paragraph spacing (`0`–`3` blank lines) |
+| `s` | Toggle double line spacing |
+| `[` / `]` | Decrease / increase horizontal margin (`0`–`20`) |
+| `/` | Start in-chapter search |
+| `n` / `N` | Jump to next / previous search match |
+| `c` | Toggle search case sensitivity |
+| `Esc` | Clear active search (or return to Library view) |
+| `d` | Toggle raw HTML debug view |
+
+### Search Input Mode
+
+| Key | Action |
+| :--- | :--- |
+| `Enter` | Confirm search and save position |
+| `Ctrl+C` / `Alt+C` | Toggle case sensitivity |
+| `Esc` | Cancel search and clear highlights |
+
+## Configuration & Data
+
+All data files are stored in `~/.config/baca/`:
+
+- `config.json`: Stores `books_dir`, active `theme`, `custom_palette` (Base16 hex values), and typography preferences (`paragraph_spacing`, `margin`, `line_spacing`, `justified`).
+- `bookmarks.json`: Stores reading progress (`chapter`, `scroll_offset`, `font_scale`, `last_read`) per book.
+- `baca.log`: Application runtime logs.
 
 ## Dependencies
 
-- ratatui: Terminal user interface library
-- crossterm: Cross-platform terminal manipulation
-- epub: EPUB file parsing
-- anyhow: Error handling
-- simplelog: Logging
-- regex: Regular expressions
+- `ratatui` & `crossterm`: Terminal UI and input handling
+- `epub`: EPUB archive and spine parsing
+- `serde` & `serde_json`: Configuration and bookmark serialization
+- `chrono`: Bookmark timestamps
+- `regex` & `textwrap`: Text extraction and wrapping
+- `anyhow`, `log`, `simplelog`, `dirs`: Error handling, logging, and path resolution
 
 ## License
 
