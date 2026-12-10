@@ -148,32 +148,14 @@ impl App {
         }
     }
 
+    fn apply_pref_change<F: FnOnce(&mut AppConfig)>(&mut self, f: F) {
+        f(&mut self.config);
+        let prefs = self.layout_prefs();
+        self.reader.update_content(self.colors, prefs);
+    }
+
     fn cycle_theme(&mut self) {
         self.colors = self.config.cycle_theme();
-        let prefs = self.layout_prefs();
-        self.reader.update_content(self.colors, prefs);
-    }
-
-    fn cycle_paragraph_spacing(&mut self) {
-        self.config.cycle_paragraph_spacing();
-        let prefs = self.layout_prefs();
-        self.reader.update_content(self.colors, prefs);
-    }
-
-    fn toggle_line_spacing(&mut self) {
-        self.config.toggle_line_spacing();
-        let prefs = self.layout_prefs();
-        self.reader.update_content(self.colors, prefs);
-    }
-
-    fn toggle_justified(&mut self) {
-        self.config.toggle_justified();
-        let prefs = self.layout_prefs();
-        self.reader.update_content(self.colors, prefs);
-    }
-
-    fn adjust_margin(&mut self, delta: i16) {
-        self.config.adjust_margin(delta);
         let prefs = self.layout_prefs();
         self.reader.update_content(self.colors, prefs);
     }
@@ -197,7 +179,9 @@ fn main() -> Result<()> {
     let mut app = App::new(app_config, target)?;
     let mut guard = TerminalGuard::new()?;
 
-    run_app(&mut guard.terminal, &mut app)
+    let res = run_app(&mut guard.terminal, &mut app);
+    app.bookmarks.flush();
+    res
 }
 
 fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> {
@@ -226,6 +210,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                         }
                         KeyCode::Enter => {
                             app.reader.confirm_search(&mut app.bookmarks);
+                            app.bookmarks.flush();
                             app.mode = Mode::Content;
                         }
                         KeyCode::Backspace => {
@@ -255,7 +240,10 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                 }
 
                 match key.code {
-                    KeyCode::Char('q') => return Ok(()),
+                    KeyCode::Char('q') => {
+                        app.bookmarks.flush();
+                        return Ok(());
+                    }
                     KeyCode::Char('t') => app.cycle_theme(),
                     KeyCode::Char('/') => {
                         if app.mode == Mode::Content && app.reader.is_loaded() {
@@ -320,12 +308,14 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                         if app.mode == Mode::Content {
                             app.reader
                                 .prev_chapter(&mut app.bookmarks, app.colors, prefs);
+                            app.bookmarks.flush();
                         }
                     }
                     KeyCode::Char('l') | KeyCode::Right => {
                         if app.mode == Mode::Content {
                             app.reader
                                 .next_chapter(&mut app.bookmarks, app.colors, prefs);
+                            app.bookmarks.flush();
                         }
                     }
                     KeyCode::Char('+') | KeyCode::Char('=') => {
@@ -348,33 +338,44 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     }
                     KeyCode::Char('a') => {
                         if app.mode == Mode::Content {
-                            app.toggle_justified();
+                            app.apply_pref_change(|c| {
+                                c.toggle_justified();
+                            });
                         }
                     }
                     KeyCode::Char('p') => {
                         if app.mode == Mode::Content {
-                            app.cycle_paragraph_spacing();
+                            app.apply_pref_change(|c| {
+                                c.cycle_paragraph_spacing();
+                            });
                         }
                     }
                     KeyCode::Char('s') => {
                         if app.mode == Mode::Content {
-                            app.toggle_line_spacing();
+                            app.apply_pref_change(|c| {
+                                c.toggle_line_spacing();
+                            });
                         }
                     }
                     KeyCode::Char(']') => {
                         if app.mode == Mode::Content {
-                            app.adjust_margin(1);
+                            app.apply_pref_change(|c| {
+                                c.adjust_margin(1);
+                            });
                         }
                     }
                     KeyCode::Char('[') => {
                         if app.mode == Mode::Content {
-                            app.adjust_margin(-1);
+                            app.apply_pref_change(|c| {
+                                c.adjust_margin(-1);
+                            });
                         }
                     }
                     KeyCode::Enter => {
                         if app.mode == Mode::FileList {
                             if let Some(idx) = app.list_state.selected() {
                                 if let Some(path) = app.epub_files.get(idx).cloned() {
+                                    app.bookmarks.flush();
                                     if app.reader.load_epub(
                                         &path,
                                         &app.bookmarks,
@@ -391,6 +392,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                         if app.mode == Mode::Content && !app.reader.search_query.is_empty() {
                             app.reader.clear_search(app.colors, prefs);
                         } else if app.mode == Mode::Content {
+                            app.bookmarks.flush();
                             if let Some(ref current_file) = app.reader.current_file {
                                 if let Some(pos) = app
                                     .epub_files
@@ -411,6 +413,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                                 Mode::FileList
                             }
                         } else {
+                            app.bookmarks.flush();
                             if let Some(ref current_file) = app.reader.current_file {
                                 if let Some(pos) = app
                                     .epub_files
@@ -439,6 +442,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
         }
 
         if last_tick.elapsed() >= tick_rate {
+            app.bookmarks.flush();
             last_tick = Instant::now();
         }
     }

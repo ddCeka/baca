@@ -22,6 +22,8 @@ pub struct Bookmarks {
     books: HashMap<String, Bookmark>,
     #[serde(skip)]
     file_path: PathBuf,
+    #[serde(skip)]
+    dirty: bool,
 }
 
 impl Bookmarks {
@@ -29,13 +31,14 @@ impl Bookmarks {
         Self {
             books: HashMap::new(),
             file_path,
+            dirty: false,
         }
     }
 
     pub fn default_path() -> Result<PathBuf> {
-        let base_dir = dirs::home_dir()
-            .context("Could not determine home directory")?
-            .join(".config")
+        let base_dir = dirs::config_dir()
+            .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
+            .context("Could not determine config directory")?
             .join("baca");
         fs::create_dir_all(&base_dir)
             .with_context(|| format!("Failed to create config directory: {:?}", base_dir))?;
@@ -50,19 +53,32 @@ impl Bookmarks {
             let mut bookmarks: Self = serde_json::from_str(&content)
                 .with_context(|| format!("Failed to parse {:?}", path))?;
             bookmarks.file_path = path;
+            bookmarks.dirty = false;
             Ok(bookmarks)
         } else {
             Ok(Self::new(path))
         }
     }
 
-    pub fn save(&self) -> Result<()> {
+    pub fn save(&mut self) -> Result<()> {
+        if self.file_path.as_os_str().is_empty() {
+            return Ok(());
+        }
         if let Some(parent) = self.file_path.parent() {
             fs::create_dir_all(parent)?;
         }
         let content = serde_json::to_string_pretty(self)?;
         fs::write(&self.file_path, content)?;
+        self.dirty = false;
         Ok(())
+    }
+
+    pub fn flush(&mut self) {
+        if self.dirty {
+            if let Err(e) = self.save() {
+                log::error!("Failed to flush bookmarks: {}", e);
+            }
+        }
     }
 
     pub fn get_bookmark(&self, path: &str) -> Option<&Bookmark> {
@@ -85,8 +101,12 @@ impl Bookmarks {
                 font_scale,
             },
         );
-        if let Err(e) = self.save() {
-            log::error!("Failed to save bookmark: {}", e);
-        }
+        self.dirty = true;
+    }
+}
+
+impl Drop for Bookmarks {
+    fn drop(&mut self) {
+        self.flush();
     }
 }

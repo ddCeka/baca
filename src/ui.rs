@@ -226,15 +226,34 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
     };
 
     let pre_wrapped = !app.reader.debug_mode && (prefs.line_spacing || prefs.justified);
-    let scroll_y = app.reader.scroll_offset.min(u16::MAX as usize) as u16;
-    let lines = app.reader.render_lines(text_area.width, prefs).to_vec();
+    let scroll_offset = app.reader.scroll_offset;
+    let all_lines = app.reader.render_lines(text_area.width, prefs);
 
     let paragraph = if pre_wrapped {
-        Paragraph::new(lines).scroll((scroll_y, 0))
+        let visible_lines: Vec<Line<'static>> = all_lines
+            .iter()
+            .skip(scroll_offset)
+            .take(visible_height)
+            .cloned()
+            .collect();
+        Paragraph::new(visible_lines)
     } else {
-        Paragraph::new(lines)
+        // Slice a generous window of logical paragraphs around scroll_offset to avoid cloning
+        // multi-thousand-line chapters every frame while preserving wrapped line continuity.
+        let window_start = scroll_offset.saturating_sub(visible_height * 2);
+        let window_len = visible_height * 5 + 32;
+        let sliced_lines: Vec<Line<'static>> = all_lines
+            .iter()
+            .skip(window_start)
+            .take(window_len)
+            .cloned()
+            .collect();
+        let relative_scroll = scroll_offset
+            .saturating_sub(window_start)
+            .min(u16::MAX as usize) as u16;
+        Paragraph::new(sliced_lines)
             .wrap(Wrap { trim: false })
-            .scroll((scroll_y, 0))
+            .scroll((relative_scroll, 0))
     };
 
     f.render_widget(paragraph, text_area);
