@@ -143,7 +143,7 @@ impl BookReader {
 
         match EpubDoc::new(&canonical) {
             Ok(mut doc) => {
-                self.total_chapters = doc.get_num_pages();
+                self.total_chapters = doc.get_num_chapters();
                 self.chapter_text_cache = vec![None; self.total_chapters];
                 self.global_search_query.clear();
                 self.global_search_matches.clear();
@@ -155,7 +155,7 @@ impl BookReader {
                         self.current_chapter = bookmark.chapter;
                         self.scroll_offset = bookmark.scroll_offset;
                     } else {
-                        doc.set_current_page(0);
+                        doc.set_current_chapter(0);
                         self.current_chapter = 0;
                         self.scroll_offset = 0;
                     }
@@ -183,13 +183,13 @@ impl BookReader {
     }
 
     fn seek_doc_chapter(doc: &mut EpubDoc<BufReader<File>>, target_chapter: usize) -> bool {
-        doc.set_current_page(0);
+        doc.set_current_chapter(0);
         for _ in 0..target_chapter {
             if !doc.go_next() {
                 return false;
             }
         }
-        doc.get_current_page() == target_chapter
+        doc.get_current_chapter() == target_chapter
     }
 
     pub fn adjust_font_scale(
@@ -400,7 +400,7 @@ impl BookReader {
         };
 
         let saved_chapter = self.current_chapter;
-        doc.set_current_page(0);
+        doc.set_current_chapter(0);
 
         for idx in 0..self.total_chapters {
             if idx > 0 && !doc.go_next() {
