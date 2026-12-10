@@ -21,6 +21,9 @@ use crate::theme::ThemeColors;
 pub const MIN_FONT_SCALE: i8 = -3;
 pub const MAX_FONT_SCALE: i8 = 6;
 
+const ITALIC_SENTINEL: char = '\x01';
+const BOLD_SENTINEL: char = '\x02';
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayoutPrefs {
     pub paragraph_spacing: u8,
@@ -50,6 +53,7 @@ pub struct BookReader {
     pub current_chapter: usize,
     pub total_chapters: usize,
     pub scroll_offset: usize,
+    pub max_scroll: usize,
     pub font_scale: i8,
     last_scroll_time: Instant,
     scroll_speed: usize,
@@ -85,6 +89,7 @@ impl BookReader {
             current_chapter: 0,
             total_chapters: 0,
             scroll_offset: 0,
+            max_scroll: 0,
             font_scale: 0,
             last_scroll_time: Instant::now(),
             scroll_speed: 1,
@@ -258,7 +263,7 @@ impl BookReader {
         }
 
         if !self.search_query.is_empty() {
-            self.recompute_search(colors, prefs, false);
+            self.recompute_search(colors, prefs, false, None);
         }
     }
 
@@ -268,15 +273,21 @@ impl BookReader {
         colors: ThemeColors,
         prefs: LayoutPrefs,
         jump_to_first: bool,
+        bookmarks: Option<&mut Bookmarks>,
     ) {
         self.search_query = query;
-        self.recompute_search(colors, prefs, jump_to_first);
+        self.recompute_search(colors, prefs, jump_to_first, bookmarks);
     }
 
-    pub fn toggle_search_case(&mut self, colors: ThemeColors, prefs: LayoutPrefs) {
+    pub fn toggle_search_case(
+        &mut self,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+        bookmarks: Option<&mut Bookmarks>,
+    ) {
         self.search_case_sensitive = !self.search_case_sensitive;
         if !self.search_query.is_empty() {
-            self.recompute_search(colors, prefs, true);
+            self.recompute_search(colors, prefs, true, bookmarks);
         }
     }
 
@@ -286,6 +297,12 @@ impl BookReader {
             self.search_matches.clear();
             self.current_match_idx = None;
             self.update_content(colors, prefs);
+        }
+    }
+
+    pub fn confirm_search(&mut self, bookmarks: &mut Bookmarks) {
+        if !self.search_matches.is_empty() {
+            self.save_bookmark(bookmarks);
         }
     }
 
@@ -304,7 +321,7 @@ impl BookReader {
         };
         self.current_match_idx = Some(next);
         self.apply_search_highlights(colors, prefs);
-        self.scroll_to_current_match(bookmarks, prefs);
+        self.scroll_to_current_match(Some(bookmarks), prefs);
     }
 
     pub fn prev_search_match(
@@ -322,10 +339,16 @@ impl BookReader {
         };
         self.current_match_idx = Some(prev);
         self.apply_search_highlights(colors, prefs);
-        self.scroll_to_current_match(bookmarks, prefs);
+        self.scroll_to_current_match(Some(bookmarks), prefs);
     }
 
-    fn recompute_search(&mut self, colors: ThemeColors, prefs: LayoutPrefs, jump_to_first: bool) {
+    fn recompute_search(
+        &mut self,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+        jump_to_first: bool,
+        bookmarks: Option<&mut Bookmarks>,
+    ) {
         self.search_matches.clear();
         self.current_match_idx = None;
 
@@ -393,8 +416,7 @@ impl BookReader {
             self.current_match_idx = Some(0);
             self.apply_search_highlights(colors, prefs);
             if jump_to_first {
-                let mut dummy = Bookmarks::default();
-                self.scroll_to_current_match(&mut dummy, prefs);
+                self.scroll_to_current_match(bookmarks, prefs);
             }
         } else {
             self.invalidate_caches();
@@ -454,7 +476,7 @@ impl BookReader {
         }
     }
 
-    fn scroll_to_current_match(&mut self, bookmarks: &mut Bookmarks, prefs: LayoutPrefs) {
+    fn scroll_to_current_match(&mut self, bookmarks: Option<&mut Bookmarks>, prefs: LayoutPrefs) {
         let Some(match_idx) = self.current_match_idx else {
             return;
         };
@@ -476,9 +498,15 @@ impl BookReader {
             visual_row += wrapped_rows * if prefs.line_spacing { 2 } else { 1 };
         }
 
-        self.scroll_offset = visual_row.saturating_sub(height / 3);
-        if self.current_file.is_some() {
-            self.save_bookmark(bookmarks);
+        let target = visual_row.saturating_sub(height / 3);
+        self.scroll_offset = if self.max_scroll > 0 {
+            target.min(self.max_scroll)
+        } else {
+            target
+        };
+
+        if let Some(bm) = bookmarks {
+            self.save_bookmark(bm);
         }
     }
 
@@ -555,13 +583,17 @@ impl BookReader {
         self.last_scroll_time = now;
 
         let step = delta.unsigned_abs() * self.scroll_speed;
+        let prev_offset = self.scroll_offset;
         if delta > 0 {
-            self.scroll_offset = self.scroll_offset.saturating_add(step);
+            self.scroll_offset = self.scroll_offset.saturating_add(step).min(self.max_scroll);
         } else {
             self.scroll_offset = self.scroll_offset.saturating_sub(step);
         }
-        debug!("Scroll offset: {}", self.scroll_offset);
-        self.save_bookmark(bookmarks);
+
+        if self.scroll_offset != prev_offset {
+            debug!("Scroll offset: {}", self.scroll_offset);
+            self.save_bookmark(bookmarks);
+        }
     }
 
     pub fn toggle_debug(&mut self, colors: ThemeColors, prefs: LayoutPrefs) {
@@ -580,9 +612,10 @@ impl BookReader {
 
         if (prefs.justified || prefs.line_spacing) && !self.debug_mode && text_width > 0 {
             let total = self.render_lines(text_width, prefs).len();
-            let max_scroll = total.saturating_sub(visible_height);
-            return if max_scroll > 0 {
-                ((self.scroll_offset as f32 / max_scroll as f32) * 100.0).min(100.0) as u32
+            self.max_scroll = total.saturating_sub(visible_height);
+            self.scroll_offset = self.scroll_offset.min(self.max_scroll);
+            return if self.max_scroll > 0 {
+                ((self.scroll_offset as f32 / self.max_scroll as f32) * 100.0).min(100.0) as u32
             } else {
                 100
             };
@@ -610,9 +643,11 @@ impl BookReader {
             }
         }
 
-        let max_scroll = self.cached_wrapped_lines.saturating_sub(visible_height);
-        if max_scroll > 0 {
-            ((self.scroll_offset as f32 / max_scroll as f32) * 100.0).min(100.0) as u32
+        self.max_scroll = self.cached_wrapped_lines.saturating_sub(visible_height);
+        self.scroll_offset = self.scroll_offset.min(self.max_scroll);
+
+        if self.max_scroll > 0 {
+            ((self.scroll_offset as f32 / self.max_scroll as f32) * 100.0).min(100.0) as u32
         } else {
             100
         }
@@ -630,7 +665,9 @@ impl BookReader {
     }
 
     pub fn process_html_content(content: &str, regex: &RegexPatterns) -> String {
-        let text = content.replace('\n', "");
+        let text = content
+            .replace('\n', "")
+            .replace([ITALIC_SENTINEL, BOLD_SENTINEL], "");
         let text = regex.css_rule.replace_all(&text, "");
         let text = regex.h_open.replace_all(&text, "\n");
         let text = regex.h_close.replace_all(&text, "\n");
@@ -648,6 +685,9 @@ impl BookReader {
             }
         });
 
+        let italic_str = ITALIC_SENTINEL.to_string();
+        let bold_str = BOLD_SENTINEL.to_string();
+
         let text = text
             .replace("</p>", "")
             .replace("<br>", "\n")
@@ -655,14 +695,14 @@ impl BookReader {
             .replace("<br />", "\n")
             .replace("<blockquote>", "\n    ")
             .replace("</blockquote>", "\n")
-            .replace("<em>", "_")
-            .replace("</em>", "_")
-            .replace("<i>", "_")
-            .replace("</i>", "_")
-            .replace("<strong>", "**")
-            .replace("</strong>", "**")
-            .replace("<b>", "**")
-            .replace("</b>", "**");
+            .replace("<em>", &italic_str)
+            .replace("</em>", &italic_str)
+            .replace("<i>", &italic_str)
+            .replace("</i>", &italic_str)
+            .replace("<strong>", &bold_str)
+            .replace("</strong>", &bold_str)
+            .replace("<b>", &bold_str)
+            .replace("</b>", &bold_str);
 
         let text = regex.remaining_tags.replace_all(&text, "");
 
@@ -707,10 +747,9 @@ impl BookReader {
         for (idx, line) in all_lines.into_iter().enumerate() {
             let mut spans = Vec::new();
             let mut current_text = String::new();
-            let mut chars = line.chars().peekable();
 
-            while let Some(c) = chars.next() {
-                if c == '_' {
+            for c in line.chars() {
+                if c == ITALIC_SENTINEL {
                     if !current_text.is_empty() {
                         spans.push(Self::make_span(
                             std::mem::take(&mut current_text),
@@ -721,8 +760,7 @@ impl BookReader {
                         ));
                     }
                     is_italic = !is_italic;
-                } else if c == '*' && chars.peek() == Some(&'*') {
-                    chars.next();
+                } else if c == BOLD_SENTINEL {
                     if !current_text.is_empty() {
                         spans.push(Self::make_span(
                             std::mem::take(&mut current_text),
@@ -964,7 +1002,7 @@ mod tests {
         };
         let mut reader = BookReader::new(colors).unwrap();
         reader.current_content = Some("Hello world\nAnother WORLD here".to_string());
-        reader.set_search_query("world".to_string(), colors, prefs, false);
+        reader.set_search_query("world".to_string(), colors, prefs, false, None);
 
         assert_eq!(reader.search_matches.len(), 2);
         assert_eq!(reader.current_match_idx, Some(0));
@@ -975,5 +1013,22 @@ mod tests {
 
         reader.prev_search_match(&mut bm, colors, prefs);
         assert_eq!(reader.current_match_idx, Some(0));
+    }
+
+    #[test]
+    fn test_literal_underscores_and_asterisks_preserved() {
+        let colors = Base16Palette::default_dark().resolve();
+        let regex = RegexPatterns::new().unwrap();
+        let html =
+            "Use snake_case_var and 2 * 3 ** 4 with <em>italics</em> and <strong>bold</strong>.";
+        let processed = BookReader::process_html_content(html, &regex);
+        let lines = BookReader::build_styled_lines(&processed, 0, 0, colors);
+
+        let plain: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(
+            plain,
+            "Use snake_case_var and 2 * 3 ** 4 with italics and bold."
+        );
+        assert_eq!(lines[0].spans.len(), 5);
     }
 }
