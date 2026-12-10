@@ -1,9 +1,9 @@
 use ratatui::{
+    Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Style, Stylize},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
-    Frame,
 };
 
 use crate::{App, Mode};
@@ -225,28 +225,25 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         inner_area
     };
 
-    let pre_wrapped = !app.reader.debug_mode && (prefs.line_spacing || prefs.justified);
     let scroll_offset = app.reader.scroll_offset;
+    let debug_mode = app.reader.debug_mode;
     let all_lines = app.reader.render_lines(text_area.width, prefs);
 
-    let paragraph = if pre_wrapped {
-        let visible_lines: Vec<Line<'static>> = all_lines
-            .iter()
-            .skip(scroll_offset)
-            .take(visible_height)
-            .cloned()
-            .collect();
-        Paragraph::new(visible_lines)
-    } else {
-        // Slice a generous window of logical paragraphs around scroll_offset to avoid cloning
-        // multi-thousand-line chapters every frame while preserving wrapped line continuity.
+    let paragraph = if debug_mode {
         let window_start = scroll_offset.saturating_sub(visible_height * 2);
         let window_len = visible_height * 5 + 32;
-        let sliced_lines: Vec<Line<'static>> = all_lines
+        let sliced_lines: Vec<Line<'_>> = all_lines
             .iter()
             .skip(window_start)
             .take(window_len)
-            .cloned()
+            .map(|line| {
+                let spans: Vec<Span<'_>> = line
+                    .spans
+                    .iter()
+                    .map(|s| Span::styled(s.content.as_ref(), s.style))
+                    .collect();
+                Line::from(spans)
+            })
             .collect();
         let relative_scroll = scroll_offset
             .saturating_sub(window_start)
@@ -254,6 +251,21 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         Paragraph::new(sliced_lines)
             .wrap(Wrap { trim: false })
             .scroll((relative_scroll, 0))
+    } else {
+        let visible_lines: Vec<Line<'_>> = all_lines
+            .iter()
+            .skip(scroll_offset)
+            .take(visible_height)
+            .map(|line| {
+                let spans: Vec<Span<'_>> = line
+                    .spans
+                    .iter()
+                    .map(|s| Span::styled(s.content.as_ref(), s.style))
+                    .collect();
+                Line::from(spans)
+            })
+            .collect();
+        Paragraph::new(visible_lines)
     };
 
     f.render_widget(paragraph, text_area);

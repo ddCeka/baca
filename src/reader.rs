@@ -13,7 +13,6 @@ use ratatui::{
     text::{Line, Span},
 };
 use regex::RegexBuilder;
-use textwrap::{fill, wrap_algorithms::Penalties, Options, WrapAlgorithm};
 
 use crate::bookmark::Bookmarks;
 use crate::regex_patterns::RegexPatterns;
@@ -46,11 +45,9 @@ pub struct BookReader {
     current_content: Option<String>,
     pub styled_lines: Vec<Line<'static>>,
     cached_render_lines: Vec<Line<'static>>,
+    cached_line_to_visual_row: Vec<usize>,
     cached_render_width: u16,
     cached_render_prefs: Option<LayoutPrefs>,
-    cached_wrap_width: u16,
-    cached_wrapped_lines: usize,
-    cached_line_spacing: bool,
     pub current_chapter: usize,
     pub total_chapters: usize,
     pub scroll_offset: usize,
@@ -82,11 +79,9 @@ impl BookReader {
             current_content: None,
             styled_lines: initial_lines.clone(),
             cached_render_lines: initial_lines,
+            cached_line_to_visual_row: vec![0],
             cached_render_width: 0,
             cached_render_prefs: None,
-            cached_wrap_width: 0,
-            cached_wrapped_lines: 0,
-            cached_line_spacing: false,
             current_chapter: 0,
             total_chapters: 0,
             scroll_offset: 0,
@@ -110,9 +105,9 @@ impl BookReader {
     }
 
     fn invalidate_caches(&mut self) {
-        self.cached_wrap_width = 0;
         self.cached_render_width = 0;
         self.cached_render_prefs = None;
+        self.cached_line_to_visual_row.clear();
     }
 
     pub fn load_epub(
@@ -469,16 +464,17 @@ impl BookReader {
         let width = self.last_known_width.max(40);
         let height = self.last_known_height.max(10);
 
-        let mut visual_row = 0usize;
-        for line in self.styled_lines.iter().take(m.line_idx) {
-            let chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
-            let wrapped_rows = if chars == 0 {
-                1
-            } else {
-                chars.div_ceil(width as usize)
-            };
-            visual_row += wrapped_rows * if prefs.line_spacing { 2 } else { 1 };
-        }
+        let total_visual_lines = self.render_lines(width, prefs).len();
+        self.max_scroll = total_visual_lines.saturating_sub(height);
+
+        let visual_row = if !self.debug_mode {
+            self.cached_line_to_visual_row
+                .get(m.line_idx)
+                .copied()
+                .unwrap_or(m.line_idx)
+        } else {
+            m.line_idx
+        };
 
         let target = visual_row.saturating_sub(height / 3);
         self.scroll_offset = if self.max_scroll > 0 {
@@ -493,7 +489,7 @@ impl BookReader {
     }
 
     pub fn render_lines(&mut self, text_width: u16, prefs: LayoutPrefs) -> &[Line<'static>] {
-        if self.debug_mode || text_width == 0 || (!prefs.line_spacing && !prefs.justified) {
+        if self.debug_mode || text_width == 0 {
             return &self.styled_lines;
         }
 
@@ -501,7 +497,7 @@ impl BookReader {
             return &self.cached_render_lines;
         }
 
-        let wrapped =
+        let (wrapped, line_map) =
             wrap_and_align_lines(&self.styled_lines, text_width as usize, prefs.justified);
 
         if prefs.line_spacing {
@@ -511,8 +507,10 @@ impl BookReader {
                 spaced.push(Line::from(""));
             }
             self.cached_render_lines = spaced;
+            self.cached_line_to_visual_row = line_map.into_iter().map(|r| r * 2).collect();
         } else {
             self.cached_render_lines = wrapped;
+            self.cached_line_to_visual_row = line_map;
         }
 
         self.cached_render_width = text_width;
@@ -592,40 +590,8 @@ impl BookReader {
         self.last_known_width = text_width;
         self.last_known_height = visible_height;
 
-        if (prefs.justified || prefs.line_spacing) && !self.debug_mode && text_width > 0 {
-            let total = self.render_lines(text_width, prefs).len();
-            self.max_scroll = total.saturating_sub(visible_height);
-            self.scroll_offset = self.scroll_offset.min(self.max_scroll);
-            return if self.max_scroll > 0 {
-                ((self.scroll_offset as f32 / self.max_scroll as f32) * 100.0).min(100.0) as u32
-            } else {
-                100
-            };
-        }
-
-        if text_width > 0
-            && (self.cached_wrap_width != text_width
-                || self.cached_line_spacing != prefs.line_spacing)
-        {
-            if let Some(ref content) = self.current_content {
-                let options = Options::new(text_width as usize)
-                    .word_separator(textwrap::WordSeparator::AsciiSpace)
-                    .wrap_algorithm(WrapAlgorithm::OptimalFit(Penalties::default()));
-                let wrapped = fill(content, &options);
-                let base_lines = wrapped.lines().count();
-                let extra_para_lines =
-                    content.lines().count() * self.effective_paragraph_blank_lines(prefs);
-                let mut total = base_lines + extra_para_lines;
-                if prefs.line_spacing && !self.debug_mode {
-                    total *= 2;
-                }
-                self.cached_wrapped_lines = total;
-                self.cached_wrap_width = text_width;
-                self.cached_line_spacing = prefs.line_spacing;
-            }
-        }
-
-        self.max_scroll = self.cached_wrapped_lines.saturating_sub(visible_height);
+        let total = self.render_lines(text_width, prefs).len();
+        self.max_scroll = total.saturating_sub(visible_height);
         self.scroll_offset = self.scroll_offset.min(self.max_scroll);
 
         if self.max_scroll > 0 {
@@ -841,14 +807,18 @@ fn wrap_and_align_lines(
     lines: &[Line<'static>],
     max_width: usize,
     justified: bool,
-) -> Vec<Line<'static>> {
+) -> (Vec<Line<'static>>, Vec<usize>) {
     if max_width == 0 {
-        return lines.to_vec();
+        let map = (0..lines.len()).collect();
+        return (lines.to_vec(), map);
     }
 
     let mut output = Vec::new();
+    let mut line_to_visual_row = Vec::with_capacity(lines.len());
 
     for line in lines {
+        line_to_visual_row.push(output.len());
+
         if line.spans.is_empty() {
             output.push(Line::from(""));
             continue;
@@ -913,20 +883,50 @@ fn wrap_and_align_lines(
         let mut current_len = current_indent;
 
         for word in words {
-            let w_len = word.text.chars().count();
-            if current_row.is_empty() {
-                current_row.push(word);
-                current_len += w_len;
-            } else if current_len + 1 + w_len <= max_width {
-                current_row.push(word);
-                current_len += 1 + w_len;
-            } else {
-                wrapped_rows.push((current_indent, std::mem::take(&mut current_row)));
-                current_indent = 0;
-                current_row.push(word);
-                current_len = w_len;
+            let mut remaining_word = word.text;
+            let style = word.style;
+
+            loop {
+                let w_len = remaining_word.chars().count();
+                if w_len == 0 {
+                    break;
+                }
+
+                let avail = if current_row.is_empty() {
+                    max_width.saturating_sub(current_indent).max(1)
+                } else {
+                    max_width.saturating_sub(current_len + 1)
+                };
+
+                if w_len <= avail {
+                    if !current_row.is_empty() {
+                        current_len += 1;
+                    }
+                    current_row.push(StyledWord {
+                        text: remaining_word,
+                        style,
+                    });
+                    current_len += w_len;
+                    break;
+                } else if current_row.is_empty() {
+                    let split_byte = remaining_word
+                        .char_indices()
+                        .nth(avail)
+                        .map(|(idx, _)| idx)
+                        .unwrap_or(remaining_word.len());
+                    let head = remaining_word[..split_byte].to_string();
+                    remaining_word = remaining_word[split_byte..].to_string();
+                    wrapped_rows.push((current_indent, vec![StyledWord { text: head, style }]));
+                    current_indent = 0;
+                    current_len = 0;
+                } else {
+                    wrapped_rows.push((current_indent, std::mem::take(&mut current_row)));
+                    current_indent = 0;
+                    current_len = 0;
+                }
             }
         }
+
         if !current_row.is_empty() {
             wrapped_rows.push((current_indent, current_row));
         }
@@ -965,7 +965,7 @@ fn wrap_and_align_lines(
         }
     }
 
-    output
+    (output, line_to_visual_row)
 }
 
 #[cfg(test)]
@@ -1012,5 +1012,33 @@ mod tests {
             "Use snake_case_var and 2 * 3 ** 4 with italics and bold."
         );
         assert_eq!(lines[0].spans.len(), 5);
+    }
+
+    #[test]
+    fn test_long_paragraph_wrapping_and_search_jump_alignment() {
+        let colors = Base16Palette::default_dark().resolve();
+        let prefs = LayoutPrefs {
+            paragraph_spacing: 1,
+            margin: 1,
+            line_spacing: true,
+            justified: false,
+        };
+        let mut reader = BookReader::new(colors).unwrap();
+        reader.last_known_width = 40;
+        reader.last_known_height = 10;
+
+        let long_para = "word ".repeat(100);
+        reader.current_content = Some(format!(
+            "{}\nSecond paragraph target_needle here",
+            long_para.trim()
+        ));
+        reader.set_search_query("target_needle".to_string(), colors, prefs, true, None);
+
+        let expected_visual_row = reader.cached_line_to_visual_row[2];
+        assert!(expected_visual_row > 10);
+        assert_eq!(
+            reader.scroll_offset,
+            expected_visual_row.saturating_sub(10 / 3)
+        );
     }
 }

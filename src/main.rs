@@ -7,7 +7,7 @@ mod ui;
 
 use std::{
     fs::{self, File},
-    io::{stdout, Stdout},
+    io::{Stdout, stdout},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -16,14 +16,14 @@ use anyhow::{Context, Result};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use log::info;
-use ratatui::{backend::CrosstermBackend, widgets::ListState, Terminal};
+use ratatui::{Terminal, backend::CrosstermBackend, widgets::ListState};
 use simplelog::{Config, LevelFilter, WriteLogger};
 
 use crate::bookmark::Bookmarks;
-use crate::config::{parse_launch_target, scan_epubs, AppConfig, LaunchTarget};
+use crate::config::{AppConfig, LaunchTarget, parse_launch_target, scan_epubs};
 use crate::reader::{BookReader, LayoutPrefs};
 use crate::theme::ThemeColors;
 
