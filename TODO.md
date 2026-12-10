@@ -1,11 +1,11 @@
 # BookRat TODO List
 
 ## Search Functionality
-- [ ] Search within current chapter
-  - [ ] Add search command (e.g., '/')
-  - [ ] Highlight search results
-  - [ ] Navigate between results (n/N)
-  - [ ] Case-sensitive/insensitive option
+- [x] Search within current chapter
+  - [x] Add search command (e.g., '/')
+  - [x] Highlight search results
+  - [x] Navigate between results (n/N)
+  - [x] Case-sensitive/insensitive option
 - [ ] Search across all chapters
   - [ ] Global search command
   - [ ] Show results with chapter numbers

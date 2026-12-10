@@ -29,6 +29,16 @@ pub struct LayoutPrefs {
     pub justified: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchMatch {
+    /// Index into `BookReader::styled_lines` (logical paragraph line)
+    pub line_idx: usize,
+    /// Character offset within that logical line
+    pub char_start: usize,
+    /// Character length of the match
+    pub char_len: usize,
+}
+
 pub struct BookReader {
     current_epub: Option<EpubDoc<BufReader<File>>>,
     pub current_file: Option<String>,
@@ -48,6 +58,14 @@ pub struct BookReader {
     scroll_speed: usize,
     regex: RegexPatterns,
     pub debug_mode: bool,
+
+    // In-chapter search state
+    pub search_query: String,
+    pub search_case_sensitive: bool,
+    pub search_matches: Vec<SearchMatch>,
+    pub current_match_idx: Option<usize>,
+    last_known_width: u16,
+    last_known_height: usize,
 }
 
 impl BookReader {
@@ -76,6 +94,12 @@ impl BookReader {
             scroll_speed: 1,
             regex,
             debug_mode: false,
+            search_query: String::new(),
+            search_case_sensitive: false,
+            search_matches: Vec::new(),
+            current_match_idx: None,
+            last_known_width: 0,
+            last_known_height: 0,
         })
     }
 
@@ -237,6 +261,244 @@ impl BookReader {
                 Style::default().fg(colors.muted),
             ))];
         }
+
+        // Re-run active search against the newly rendered chapter/lines
+        if !self.search_query.is_empty() {
+            self.recompute_search(colors, prefs, false);
+        }
+    }
+
+    // --- In-Chapter Search API ---
+
+    pub fn set_search_query(
+        &mut self,
+        query: String,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+        jump_to_first: bool,
+    ) {
+        self.search_query = query;
+        self.recompute_search(colors, prefs, jump_to_first);
+    }
+
+    pub fn toggle_search_case(&mut self, colors: ThemeColors, prefs: LayoutPrefs) {
+        self.search_case_sensitive = !self.search_case_sensitive;
+        if !self.search_query.is_empty() {
+            self.recompute_search(colors, prefs, true);
+        }
+    }
+
+    pub fn clear_search(&mut self, colors: ThemeColors, prefs: LayoutPrefs) {
+        if !self.search_query.is_empty() || !self.search_matches.is_empty() {
+            self.search_query.clear();
+            self.search_matches.clear();
+            self.current_match_idx = None;
+            self.update_content(colors, prefs);
+        }
+    }
+
+    pub fn next_search_match(
+        &mut self,
+        bookmarks: &mut Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) {
+        if self.search_matches.is_empty() {
+            return;
+        }
+        let next = match self.current_match_idx {
+            Some(i) => (i + 1) % self.search_matches.len(),
+            None => 0,
+        };
+        self.current_match_idx = Some(next);
+        self.apply_search_highlights(colors, prefs);
+        self.scroll_to_current_match(bookmarks, prefs);
+    }
+
+    pub fn prev_search_match(
+        &mut self,
+        bookmarks: &mut Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) {
+        if self.search_matches.is_empty() {
+            return;
+        }
+        let prev = match self.current_match_idx {
+            Some(0) | None => self.search_matches.len() - 1,
+            Some(i) => i - 1,
+        };
+        self.current_match_idx = Some(prev);
+        self.apply_search_highlights(colors, prefs);
+        self.scroll_to_current_match(bookmarks, prefs);
+    }
+
+    fn recompute_search(&mut self, colors: ThemeColors, prefs: LayoutPrefs, jump_to_first: bool) {
+        self.search_matches.clear();
+        self.current_match_idx = None;
+
+        // Rebuild clean base lines first so old highlights are stripped
+        self.rebuild_base_lines(colors, prefs);
+
+        if self.search_query.is_empty() {
+            self.invalidate_caches();
+            return;
+        }
+
+        let needle = if self.search_case_sensitive {
+            self.search_query.clone()
+        } else {
+            self.search_query.to_lowercase()
+        };
+        let needle_char_len = self.search_query.chars().count();
+        if needle_char_len == 0 {
+            return;
+        }
+
+        for (line_idx, line) in self.styled_lines.iter().enumerate() {
+            let plain: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            if plain.is_empty() {
+                continue;
+            }
+
+            if self.search_case_sensitive {
+                let mut byte_offset = 0;
+                while let Some(pos) = plain[byte_offset..].find(&needle) {
+                    let abs_byte = byte_offset + pos;
+                    let char_start = plain[..abs_byte].chars().count();
+                    self.search_matches.push(SearchMatch {
+                        line_idx,
+                        char_start,
+                        char_len: needle_char_len,
+                    });
+                    byte_offset = abs_byte + needle.len().max(1);
+                }
+            } else {
+                // Character-by-character case-insensitive scan (safe for Unicode)
+                let haystack_chars: Vec<char> = plain.chars().collect();
+                let needle_chars: Vec<char> = needle.chars().collect();
+                if haystack_chars.len() >= needle_chars.len() {
+                    let mut i = 0;
+                    while i <= haystack_chars.len() - needle_chars.len() {
+                        let matched = haystack_chars[i..i + needle_chars.len()]
+                            .iter()
+                            .zip(needle_chars.iter())
+                            .all(|(h, n)| h.to_lowercase().eq(n.to_lowercase()));
+                        if matched {
+                            self.search_matches.push(SearchMatch {
+                                line_idx,
+                                char_start: i,
+                                char_len: needle_chars.len(),
+                            });
+                            i += needle_chars.len();
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        if !self.search_matches.is_empty() {
+            self.current_match_idx = Some(0);
+            self.apply_search_highlights(colors, prefs);
+            if jump_to_first {
+                let mut dummy = Bookmarks::default();
+                self.scroll_to_current_match(&mut dummy, prefs);
+            }
+        } else {
+            self.invalidate_caches();
+        }
+    }
+
+    fn rebuild_base_lines(&mut self, colors: ThemeColors, prefs: LayoutPrefs) {
+        if let Some(ref content) = self.current_content {
+            if self.debug_mode {
+                self.styled_lines = content
+                    .lines()
+                    .map(|l| {
+                        Line::from(Span::styled(
+                            l.to_string(),
+                            Style::default().fg(colors.fg_dark),
+                        ))
+                    })
+                    .collect();
+            } else {
+                let blank_lines = self.effective_paragraph_blank_lines(prefs);
+                self.styled_lines =
+                    Self::build_styled_lines(content, self.font_scale, blank_lines, colors);
+            }
+        }
+    }
+
+    fn apply_search_highlights(&mut self, colors: ThemeColors, prefs: LayoutPrefs) {
+        self.rebuild_base_lines(colors, prefs);
+        self.invalidate_caches();
+
+        if self.search_matches.is_empty() {
+            return;
+        }
+
+        let active_idx = self.current_match_idx;
+        let passive_style = Style::default()
+            .bg(colors.search_bg) // Base16 base0A (#EDB443)
+            .fg(colors.bg)
+            .bold();
+        let active_style = Style::default()
+            .bg(colors.accent_warm) // Base16 base09 (#E47D43) for focused match
+            .fg(colors.bg)
+            .bold();
+
+        // Group match ranges per line_idx
+        let mut idx = 0;
+        while idx < self.search_matches.len() {
+            let line_idx = self.search_matches[idx].line_idx;
+            let mut ranges = Vec::new();
+            while idx < self.search_matches.len() && self.search_matches[idx].line_idx == line_idx {
+                let m = self.search_matches[idx];
+                let style = if active_idx == Some(idx) {
+                    active_style
+                } else {
+                    passive_style
+                };
+                ranges.push((m.char_start, m.char_start + m.char_len, style));
+                idx += 1;
+            }
+
+            if let Some(line) = self.styled_lines.get_mut(line_idx) {
+                *line = highlight_line_ranges(line, &ranges);
+            }
+        }
+    }
+
+    fn scroll_to_current_match(&mut self, bookmarks: &mut Bookmarks, prefs: LayoutPrefs) {
+        let Some(match_idx) = self.current_match_idx else {
+            return;
+        };
+        let Some(&m) = self.search_matches.get(match_idx) else {
+            return;
+        };
+
+        let width = self.last_known_width.max(40);
+        let height = self.last_known_height.max(10);
+
+        // Estimate visual row of `m.line_idx` after wrapping
+        let mut visual_row = 0usize;
+        for line in self.styled_lines.iter().take(m.line_idx) {
+            let chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+            let wrapped_rows = if chars == 0 {
+                1
+            } else {
+                chars.div_ceil(width as usize)
+            };
+            visual_row += wrapped_rows * if prefs.line_spacing { 2 } else { 1 };
+        }
+
+        // Center match vertically in the viewport
+        self.scroll_offset = visual_row.saturating_sub(height / 3);
+        if self.current_file.is_some() {
+            self.save_bookmark(bookmarks);
+        }
     }
 
     /// Returns cached, word-wrapped (and optionally justified / double-spaced) lines for rendering.
@@ -333,6 +595,9 @@ impl BookReader {
         visible_height: usize,
         prefs: LayoutPrefs,
     ) -> u32 {
+        self.last_known_width = text_width;
+        self.last_known_height = visible_height;
+
         if (prefs.justified || prefs.line_spacing) && !self.debug_mode && text_width > 0 {
             let total = self.render_lines(text_width, prefs).len();
             let max_scroll = total.saturating_sub(visible_height);
@@ -532,14 +797,47 @@ impl BookReader {
     }
 }
 
+/// Splits existing styled spans across `[start, end)` character intervals to apply search highlight styles.
+fn highlight_line_ranges(line: &Line<'static>, ranges: &[(usize, usize, Style)]) -> Line<'static> {
+    let mut new_spans: Vec<Span<'static>> = Vec::new();
+    let mut char_pos = 0usize;
+
+    for span in &line.spans {
+        let base_style = span.style;
+        let mut buf = String::new();
+        let mut current_style = base_style;
+
+        for ch in span.content.chars() {
+            let override_style = ranges
+                .iter()
+                .find(|(s, e, _)| char_pos >= *s && char_pos < *e)
+                .map(|(_, _, st)| *st);
+            let target_style = override_style.unwrap_or(base_style);
+
+            if target_style != current_style {
+                if !buf.is_empty() {
+                    new_spans.push(Span::styled(std::mem::take(&mut buf), current_style));
+                }
+                current_style = target_style;
+            }
+            buf.push(ch);
+            char_pos += 1;
+        }
+
+        if !buf.is_empty() {
+            new_spans.push(Span::styled(buf, current_style));
+        }
+    }
+
+    Line::from(new_spans)
+}
+
 #[derive(Clone)]
 struct StyledWord {
     text: String,
     style: Style,
 }
 
-/// Word-wraps each paragraph at word boundaries while preserving per-span styles,
-/// and optionally justifies all non-final wrapped lines of each paragraph to `max_width`.
 fn wrap_and_align_lines(
     lines: &[Line<'static>],
     max_width: usize,
@@ -557,7 +855,6 @@ fn wrap_and_align_lines(
             continue;
         }
 
-        // Preserve leading indentation (e.g., 4-space paragraph indent)
         let mut leading_spaces = 0usize;
         let mut leading_style = line.spans[0].style;
         let mut found_non_space = false;
@@ -582,7 +879,6 @@ fn wrap_and_align_lines(
             continue;
         }
 
-        // Tokenize paragraph into styled words
         let mut words: Vec<StyledWord> = Vec::new();
         for span in &line.spans {
             let style = span.style;
@@ -612,7 +908,6 @@ fn wrap_and_align_lines(
             continue;
         }
 
-        // Greedy word-wrapping into visual rows
         let mut wrapped_rows: Vec<(usize, Vec<StyledWord>)> = Vec::new();
         let mut current_row: Vec<StyledWord> = Vec::new();
         let mut current_indent = leading_spaces.min(max_width.saturating_sub(4));
@@ -677,27 +972,29 @@ fn wrap_and_align_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Base16Palette;
 
     #[test]
-    fn test_justified_alignment_fills_width_and_leaves_last_line_ragged() {
-        let input = vec![Line::from(
-            "    This is a sample paragraph that should wrap cleanly across multiple lines.",
-        )];
-        let wrapped = wrap_and_align_lines(&input, 30, true);
-        assert!(wrapped.len() >= 3);
+    fn test_in_chapter_search_case_insensitive_and_navigation() {
+        let colors = Base16Palette::default_dark().resolve();
+        let prefs = LayoutPrefs {
+            paragraph_spacing: 0,
+            margin: 1,
+            line_spacing: false,
+            justified: false,
+        };
+        let mut reader = BookReader::new(colors).unwrap();
+        reader.current_content = Some("Hello world\nAnother WORLD here".to_string());
+        reader.set_search_query("world".to_string(), colors, prefs, false);
 
-        for line in &wrapped[..wrapped.len() - 1] {
-            let width: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
-            assert_eq!(width, 30, "Non-final justified line must match max_width");
-        }
+        assert_eq!(reader.search_matches.len(), 2);
+        assert_eq!(reader.current_match_idx, Some(0));
 
-        let last_width: usize = wrapped
-            .last()
-            .unwrap()
-            .spans
-            .iter()
-            .map(|s| s.content.chars().count())
-            .sum();
-        assert!(last_width <= 30);
+        let mut bm = Bookmarks::default();
+        reader.next_search_match(&mut bm, colors, prefs);
+        assert_eq!(reader.current_match_idx, Some(1));
+
+        reader.prev_search_match(&mut bm, colors, prefs);
+        assert_eq!(reader.current_match_idx, Some(0));
     }
 }

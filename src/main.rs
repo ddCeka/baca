@@ -14,7 +14,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind},
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -55,6 +55,7 @@ impl Drop for TerminalGuard {
 pub enum Mode {
     FileList,
     Content,
+    SearchInput,
 }
 
 pub struct App {
@@ -218,9 +219,65 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
 
                 let prefs = app.layout_prefs();
 
+                // Live interactive search prompt handling
+                if app.mode == Mode::SearchInput {
+                    match key.code {
+                        KeyCode::Esc => {
+                            app.reader.clear_search(app.colors, prefs);
+                            app.mode = Mode::Content;
+                        }
+                        KeyCode::Enter => {
+                            app.mode = Mode::Content;
+                        }
+                        KeyCode::Backspace => {
+                            let mut q = app.reader.search_query.clone();
+                            q.pop();
+                            app.reader.set_search_query(q, app.colors, prefs, true);
+                        }
+                        KeyCode::Char('c')
+                            if key.modifiers.contains(KeyModifiers::CONTROL)
+                                || key.modifiers.contains(KeyModifiers::ALT) =>
+                        {
+                            app.reader.toggle_search_case(app.colors, prefs);
+                        }
+                        KeyCode::Char(c)
+                            if !key.modifiers.contains(KeyModifiers::CONTROL)
+                                && !key.modifiers.contains(KeyModifiers::ALT) =>
+                        {
+                            let mut q = app.reader.search_query.clone();
+                            q.push(c);
+                            app.reader.set_search_query(q, app.colors, prefs, true);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
                 match key.code {
                     KeyCode::Char('q') => return Ok(()),
                     KeyCode::Char('t') => app.cycle_theme(),
+                    KeyCode::Char('/') => {
+                        if app.mode == Mode::Content && app.reader.is_loaded() {
+                            app.mode = Mode::SearchInput;
+                        }
+                    }
+                    KeyCode::Char('n') => {
+                        if app.mode == Mode::Content && !app.reader.search_matches.is_empty() {
+                            app.reader
+                                .next_search_match(&mut app.bookmarks, app.colors, prefs);
+                        }
+                    }
+                    KeyCode::Char('N') => {
+                        if app.mode == Mode::Content && !app.reader.search_matches.is_empty() {
+                            app.reader
+                                .prev_search_match(&mut app.bookmarks, app.colors, prefs);
+                        }
+                    }
+                    KeyCode::Char('c') => {
+                        if app.mode == Mode::Content && !app.reader.search_query.is_empty() {
+                            app.reader.toggle_search_case(app.colors, prefs);
+                        }
+                    }
                     KeyCode::Char('j') | KeyCode::Down => {
                         if app.mode == Mode::FileList {
                             if !app.epub_files.is_empty() {
@@ -325,7 +382,23 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                             }
                         }
                     }
-                    KeyCode::Tab | KeyCode::Char('b') | KeyCode::Esc => {
+                    KeyCode::Esc => {
+                        if app.mode == Mode::Content && !app.reader.search_query.is_empty() {
+                            app.reader.clear_search(app.colors, prefs);
+                        } else if app.mode == Mode::Content {
+                            if let Some(ref current_file) = app.reader.current_file {
+                                if let Some(pos) = app
+                                    .epub_files
+                                    .iter()
+                                    .position(|f| f.to_string_lossy() == *current_file)
+                                {
+                                    app.list_state.select(Some(pos));
+                                }
+                            }
+                            app.mode = Mode::FileList;
+                        }
+                    }
+                    KeyCode::Tab | KeyCode::Char('b') => {
                         app.mode = if app.mode == Mode::FileList {
                             if app.reader.is_loaded() {
                                 Mode::Content

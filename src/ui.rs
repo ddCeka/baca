@@ -11,7 +11,6 @@ use crate::{App, Mode};
 pub fn draw(f: &mut Frame, app: &mut App) {
     let colors = app.colors;
 
-    // Paint the entire frame with Base16 base00 background
     let bg_block = Block::default().style(Style::default().bg(colors.bg).fg(colors.fg));
     f.render_widget(bg_block, f.size());
 
@@ -34,7 +33,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 None
             }
         }
-        Mode::Content => Some(chunks[0]),
+        Mode::Content | Mode::SearchInput => Some(chunks[0]),
     };
 
     if let Some(area) = content_area {
@@ -46,30 +45,103 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
 fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let colors = app.colors;
+
+    if app.mode == Mode::SearchInput {
+        let case_badge = if app.reader.search_case_sensitive {
+            " [Aa] "
+        } else {
+            " [aa] "
+        };
+        let match_info = if app.reader.search_query.is_empty() {
+            String::new()
+        } else if app.reader.search_matches.is_empty() {
+            " (0 matches)".to_string()
+        } else {
+            let cur = app.reader.current_match_idx.map(|i| i + 1).unwrap_or(0);
+            format!(" ({}/{})", cur, app.reader.search_matches.len())
+        };
+
+        let bar = Line::from(vec![
+            Span::styled(
+                " / ",
+                Style::default().bg(colors.search_bg).fg(colors.bg).bold(),
+            ),
+            Span::styled(
+                case_badge,
+                Style::default()
+                    .bg(colors.selection_bg)
+                    .fg(colors.accent_cyan)
+                    .bold(),
+            ),
+            Span::styled(
+                format!(" {}█", app.reader.search_query),
+                Style::default().bg(colors.status_bg).fg(colors.fg_bright),
+            ),
+            Span::styled(
+                match_info,
+                Style::default().bg(colors.status_bg).fg(colors.search_bg),
+            ),
+            Span::styled(
+                "  [Enter: Jump | Ctrl+C/Alt+C: Case | Esc: Cancel]",
+                Style::default().bg(colors.status_bg).fg(colors.muted),
+            ),
+        ]);
+        let status = Paragraph::new(bar).style(Style::default().bg(colors.status_bg));
+        f.render_widget(status, area);
+        return;
+    }
+
     let theme_badge = format!(" [{}] ", app.config.theme.label());
+
+    let search_badge = if !app.reader.search_query.is_empty() {
+        if app.reader.search_matches.is_empty() {
+            format!(" [/{}: 0] ", app.reader.search_query)
+        } else {
+            let cur = app.reader.current_match_idx.map(|i| i + 1).unwrap_or(0);
+            format!(
+                " [/{}: {}/{}] ",
+                app.reader.search_query,
+                cur,
+                app.reader.search_matches.len()
+            )
+        }
+    } else {
+        String::new()
+    };
 
     let help_text = match app.mode {
         Mode::FileList => "↑/↓: Move | Enter: Open | t: Theme | r: Refresh | q: Quit",
         Mode::Content => {
-            "↑/↓: Scroll | ←/→: Chap | +/-: Sz | j/a: Justify | p/s: Space | [/]: Margin | t: Theme"
+            if !app.reader.search_query.is_empty() {
+                "n/N: Next/Prev | /: Search | c: Case | Esc: Clear | ↑/↓: Scroll | b: Books"
+            } else {
+                "/: Search | ↑/↓: Scroll | ←/→: Chap | +/-: Sz | a: Justify | t: Theme | b: Books"
+            }
         }
+        Mode::SearchInput => "",
     };
 
-    let bar = Line::from(vec![
-        Span::styled(
-            theme_badge,
-            Style::default()
-                .bg(colors.selection_bg)
-                .fg(colors.accent_cyan)
-                .bold(),
-        ),
-        Span::styled(
-            format!(" {}", help_text),
-            Style::default().bg(colors.status_bg).fg(colors.fg_dark),
-        ),
-    ]);
+    let mut spans = vec![Span::styled(
+        theme_badge,
+        Style::default()
+            .bg(colors.selection_bg)
+            .fg(colors.accent_cyan)
+            .bold(),
+    )];
 
-    let status = Paragraph::new(bar).style(Style::default().bg(colors.status_bg));
+    if !search_badge.is_empty() {
+        spans.push(Span::styled(
+            search_badge,
+            Style::default().bg(colors.search_bg).fg(colors.bg).bold(),
+        ));
+    }
+
+    spans.push(Span::styled(
+        format!(" {}", help_text),
+        Style::default().bg(colors.status_bg).fg(colors.fg_dark),
+    ));
+
+    let status = Paragraph::new(Line::from(spans)).style(Style::default().bg(colors.status_bg));
     f.render_widget(status, area);
 }
 
