@@ -1,0 +1,262 @@
+mod bookmark;
+mod config;
+mod reader;
+mod regex_patterns;
+mod ui;
+
+use std::{
+    fs::{self, File},
+    io::{stdout, Stdout},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result};
+use crossterm::{
+    event::{self, Event, KeyCode, KeyEventKind},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use log::info;
+use ratatui::{backend::CrosstermBackend, widgets::ListState, Terminal};
+use simplelog::{Config, LevelFilter, WriteLogger};
+
+use crate::bookmark::Bookmarks;
+use crate::config::{parse_launch_target, scan_epubs, LaunchTarget};
+use crate::reader::BookReader;
+
+struct TerminalGuard {
+    terminal: Terminal<CrosstermBackend<Stdout>>,
+}
+
+impl TerminalGuard {
+    fn new() -> Result<Self> {
+        enable_raw_mode().context("Failed to enable raw mode")?;
+        let mut stdout = stdout();
+        execute!(stdout, EnterAlternateScreen).context("Failed to enter alternate screen")?;
+        let backend = CrosstermBackend::new(stdout);
+        let terminal = Terminal::new(backend).context("Failed to create terminal")?;
+        Ok(Self { terminal })
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
+        let _ = self.terminal.show_cursor();
+    }
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Mode {
+    FileList,
+    Content,
+}
+
+pub struct App {
+    pub epub_files: Vec<PathBuf>,
+    pub list_state: ListState,
+    pub reader: BookReader,
+    pub mode: Mode,
+    pub bookmarks: Bookmarks,
+    pub books_dir: PathBuf,
+}
+
+impl App {
+    fn new(target: LaunchTarget) -> Result<Self> {
+        let bookmarks = Bookmarks::load().context("Failed to load bookmarks")?;
+        let reader = BookReader::new()?;
+
+        let (books_dir, initial_file) = match target {
+            LaunchTarget::Directory(dir) => {
+                fs::create_dir_all(&dir)
+                    .with_context(|| format!("Failed to create books directory: {:?}", dir))?;
+                (dir, None)
+            }
+            LaunchTarget::SingleFile(file_path) => {
+                let parent = file_path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from("."));
+                (parent, Some(file_path))
+            }
+        };
+
+        let mut epub_files = scan_epubs(&books_dir);
+        if let Some(ref f) = initial_file {
+            if !epub_files.contains(f) {
+                epub_files.push(f.clone());
+                epub_files.sort();
+            }
+        }
+        info!("Found EPUB files in {:?}: {:?}", books_dir, epub_files);
+
+        let mut list_state = ListState::default();
+        if !epub_files.is_empty() {
+            list_state.select(Some(0));
+        }
+
+        let mut app = Self {
+            epub_files,
+            list_state,
+            reader,
+            mode: Mode::FileList,
+            bookmarks,
+            books_dir,
+        };
+
+        if let Some(file_path) = initial_file {
+            if let Some(pos) = app.epub_files.iter().position(|p| p == &file_path) {
+                app.list_state.select(Some(pos));
+            }
+            if app.reader.load_epub(&file_path, &app.bookmarks) {
+                app.mode = Mode::Content;
+            }
+        }
+
+        Ok(app)
+    }
+
+    fn refresh_books(&mut self) {
+        self.epub_files = scan_epubs(&self.books_dir);
+        if self.epub_files.is_empty() {
+            self.list_state.select(None);
+        } else if self.list_state.selected().is_none() {
+            self.list_state.select(Some(0));
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    let target = parse_launch_target()?;
+
+    let log_path = Bookmarks::default_path()?
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("bookrat.log");
+
+    let _ = WriteLogger::init(
+        LevelFilter::Info,
+        Config::default(),
+        File::create(log_path)?,
+    );
+
+    let mut app = App::new(target)?;
+    let mut guard = TerminalGuard::new()?;
+
+    run_app(&mut guard.terminal, &mut app)
+}
+
+fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> {
+    let tick_rate = Duration::from_millis(250);
+    let mut last_tick = Instant::now();
+
+    loop {
+        terminal.draw(|f| ui::draw(f, app))?;
+        let timeout = tick_rate
+            .checked_sub(last_tick.elapsed())
+            .unwrap_or(Duration::ZERO);
+
+        if event::poll(timeout)? {
+            if let Event::Key(key) = event::read()? {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+
+                match key.code {
+                    KeyCode::Char('q') => return Ok(()),
+                    KeyCode::Char('j') | KeyCode::Down => {
+                        if app.mode == Mode::FileList {
+                            if !app.epub_files.is_empty() {
+                                let next = match app.list_state.selected() {
+                                    Some(i) => (i + 1).min(app.epub_files.len() - 1),
+                                    None => 0,
+                                };
+                                app.list_state.select(Some(next));
+                            }
+                        } else {
+                            app.reader.scroll_by(1, &mut app.bookmarks);
+                        }
+                    }
+                    KeyCode::Char('k') | KeyCode::Up => {
+                        if app.mode == Mode::FileList {
+                            if !app.epub_files.is_empty() {
+                                let prev = app.list_state.selected().unwrap_or(0).saturating_sub(1);
+                                app.list_state.select(Some(prev));
+                            }
+                        } else {
+                            app.reader.scroll_by(-1, &mut app.bookmarks);
+                        }
+                    }
+                    KeyCode::PageDown | KeyCode::Char(' ') => {
+                        if app.mode == Mode::Content {
+                            app.reader.scroll_by(10, &mut app.bookmarks);
+                        }
+                    }
+                    KeyCode::PageUp => {
+                        if app.mode == Mode::Content {
+                            app.reader.scroll_by(-10, &mut app.bookmarks);
+                        }
+                    }
+                    KeyCode::Char('h') | KeyCode::Left => {
+                        if app.mode == Mode::Content {
+                            app.reader.prev_chapter(&mut app.bookmarks);
+                        }
+                    }
+                    KeyCode::Char('l') | KeyCode::Right => {
+                        if app.mode == Mode::Content {
+                            app.reader.next_chapter(&mut app.bookmarks);
+                        }
+                    }
+                    KeyCode::Enter => {
+                        if app.mode == Mode::FileList {
+                            if let Some(idx) = app.list_state.selected() {
+                                if let Some(path) = app.epub_files.get(idx).cloned() {
+                                    if app.reader.load_epub(&path, &app.bookmarks) {
+                                        app.mode = Mode::Content;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    KeyCode::Tab | KeyCode::Char('b') | KeyCode::Esc => {
+                        app.mode = if app.mode == Mode::FileList {
+                            if app.reader.is_loaded() {
+                                Mode::Content
+                            } else {
+                                Mode::FileList
+                            }
+                        } else {
+                            if let Some(ref current_file) = app.reader.current_file {
+                                if let Some(pos) = app
+                                    .epub_files
+                                    .iter()
+                                    .position(|f| f.to_string_lossy() == *current_file)
+                                {
+                                    app.list_state.select(Some(pos));
+                                }
+                            }
+                            Mode::FileList
+                        };
+                    }
+                    KeyCode::Char('r') => {
+                        if app.mode == Mode::FileList {
+                            app.refresh_books();
+                        }
+                    }
+                    KeyCode::Char('d') => {
+                        if app.mode == Mode::Content {
+                            app.reader.toggle_debug();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if last_tick.elapsed() >= tick_rate {
+            last_tick = Instant::now();
+        }
+    }
+}

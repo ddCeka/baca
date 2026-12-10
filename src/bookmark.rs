@@ -1,0 +1,79 @@
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub chapter: usize,
+    pub scroll_offset: usize,
+    pub last_read: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Bookmarks {
+    books: HashMap<String, Bookmark>,
+    #[serde(skip)]
+    file_path: PathBuf,
+}
+
+impl Bookmarks {
+    pub fn new(file_path: PathBuf) -> Self {
+        Self {
+            books: HashMap::new(),
+            file_path,
+        }
+    }
+
+    pub fn default_path() -> Result<PathBuf> {
+        let base_dir = dirs::home_dir()
+            .context("Could not determine home directory")?
+            .join(".config")
+            .join("bookrat");
+        fs::create_dir_all(&base_dir)
+            .with_context(|| format!("Failed to create config directory: {:?}", base_dir))?;
+        Ok(base_dir.join("bookmarks.json"))
+    }
+
+    pub fn load() -> Result<Self> {
+        let path = Self::default_path()?;
+        if path.exists() {
+            let content =
+                fs::read_to_string(&path).with_context(|| format!("Failed to read {:?}", path))?;
+            let mut bookmarks: Self = serde_json::from_str(&content)
+                .with_context(|| format!("Failed to parse {:?}", path))?;
+            bookmarks.file_path = path;
+            Ok(bookmarks)
+        } else {
+            Ok(Self::new(path))
+        }
+    }
+
+    pub fn save(&self) -> Result<()> {
+        if let Some(parent) = self.file_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let content = serde_json::to_string_pretty(self)?;
+        fs::write(&self.file_path, content)?;
+        Ok(())
+    }
+
+    pub fn get_bookmark(&self, path: &str) -> Option<&Bookmark> {
+        self.books.get(path)
+    }
+
+    pub fn update_bookmark(&mut self, path: &str, chapter: usize, scroll_offset: usize) {
+        self.books.insert(
+            path.to_string(),
+            Bookmark {
+                chapter,
+                scroll_offset,
+                last_read: chrono::Utc::now(),
+            },
+        );
+        if let Err(e) = self.save() {
+            log::error!("Failed to save bookmark: {}", e);
+        }
+    }
+}
