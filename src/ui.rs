@@ -449,7 +449,7 @@ fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
                 let last_read = app
                     .bookmarks
                     .get_bookmark(&key)
-                    .map(|b| b.last_read.format("%Y-%m-%d").to_string())
+                    .map(|b| b.last_read.strftime("%Y-%m-%d").to_string())
                     .unwrap_or_else(|| "New".to_string());
 
                 let display_name = file

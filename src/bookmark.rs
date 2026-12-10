@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -12,7 +13,7 @@ fn default_font_scale() -> i8 {
 pub struct Bookmark {
     pub chapter: usize,
     pub scroll_offset: usize,
-    pub last_read: chrono::DateTime<chrono::Utc>,
+    pub last_read: Timestamp,
     #[serde(default = "default_font_scale")]
     pub font_scale: i8,
 }
@@ -97,7 +98,7 @@ impl Bookmarks {
             Bookmark {
                 chapter,
                 scroll_offset,
-                last_read: chrono::Utc::now(),
+                last_read: Timestamp::now(),
                 font_scale,
             },
         );
@@ -108,5 +109,33 @@ impl Bookmarks {
 impl Drop for Bookmarks {
     fn drop(&mut self) {
         self.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_deserialize_legacy_chrono_bookmarks_json() {
+        let json = r#"{
+            "books": {
+                "/data/data/com.termux/files/home/doc/books/dune.epub": {
+                    "chapter": 3,
+                    "scroll_offset": 42,
+                    "last_read": "2026-08-15T14:22:09.123456Z",
+                    "font_scale": 1
+                }
+            }
+        }"#;
+
+        let parsed: Bookmarks = serde_json::from_str(json).unwrap();
+        let bm = parsed
+            .get_bookmark("/data/data/com.termux/files/home/doc/books/dune.epub")
+            .unwrap();
+        assert_eq!(bm.chapter, 3);
+        assert_eq!(bm.scroll_offset, 42);
+        assert_eq!(bm.font_scale, 1);
+        assert_eq!(bm.last_read.strftime("%Y-%m-%d").to_string(), "2026-08-15");
     }
 }
