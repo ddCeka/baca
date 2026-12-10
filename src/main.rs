@@ -225,18 +225,20 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                             app.mode = Mode::Content;
                         }
                         KeyCode::Enter => {
+                            app.reader.confirm_search(&mut app.bookmarks);
                             app.mode = Mode::Content;
                         }
                         KeyCode::Backspace => {
                             let mut q = app.reader.search_query.clone();
                             q.pop();
-                            app.reader.set_search_query(q, app.colors, prefs, true);
+                            app.reader
+                                .set_search_query(q, app.colors, prefs, true, None);
                         }
                         KeyCode::Char('c')
                             if key.modifiers.contains(KeyModifiers::CONTROL)
                                 || key.modifiers.contains(KeyModifiers::ALT) =>
                         {
-                            app.reader.toggle_search_case(app.colors, prefs);
+                            app.reader.toggle_search_case(app.colors, prefs, None);
                         }
                         KeyCode::Char(c)
                             if !key.modifiers.contains(KeyModifiers::CONTROL)
@@ -244,7 +246,8 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                         {
                             let mut q = app.reader.search_query.clone();
                             q.push(c);
-                            app.reader.set_search_query(q, app.colors, prefs, true);
+                            app.reader
+                                .set_search_query(q, app.colors, prefs, true, None);
                         }
                         _ => {}
                     }
@@ -273,7 +276,11 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     }
                     KeyCode::Char('c') => {
                         if app.mode == Mode::Content && !app.reader.search_query.is_empty() {
-                            app.reader.toggle_search_case(app.colors, prefs);
+                            app.reader.toggle_search_case(
+                                app.colors,
+                                prefs,
+                                Some(&mut app.bookmarks),
+                            );
                         }
                     }
                     KeyCode::Char('j') | KeyCode::Down => {
