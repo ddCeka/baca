@@ -1,6 +1,6 @@
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Style},
+    style::{Style, Stylize},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
     Frame,
@@ -9,9 +9,15 @@ use ratatui::{
 use crate::{App, Mode};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    let colors = app.colors;
+
+    // Paint the entire frame with Base16 base00 background
+    let bg_block = Block::default().style(Style::default().bg(colors.bg).fg(colors.fg));
+    f.render_widget(bg_block, f.size());
+
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(2)])
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
         .split(f.size());
 
     let content_area = match app.mode {
@@ -35,15 +41,38 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         render_reader(f, app, area);
     }
 
+    render_status_bar(f, app, chunks[1]);
+}
+
+fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
+    let colors = app.colors;
+    let theme_badge = format!(" [{}] ", app.config.theme.label());
+
     let help_text = match app.mode {
-        Mode::FileList => "↑/↓ j/k: Move | Enter: Open | r: Refresh | q: Quit",
-        Mode::Content => "↑/↓: Scroll | ←/→: Chap | +/-: Size | 0: Reset | b: Books | q: Quit",
+        Mode::FileList => "↑/↓: Move | Enter: Open | t: Theme | r: Refresh | q: Quit",
+        Mode::Content => "↑/↓: Scroll | ←/→: Chap | +/-: Size | t: Theme | b: Books | q: Quit",
     };
-    let help = Paragraph::new(help_text).style(Style::default().fg(Color::DarkGray));
-    f.render_widget(help, chunks[1]);
+
+    let bar = Line::from(vec![
+        Span::styled(
+            theme_badge,
+            Style::default()
+                .bg(colors.selection_bg)
+                .fg(colors.accent_cyan)
+                .bold(),
+        ),
+        Span::styled(
+            format!(" {}", help_text),
+            Style::default().bg(colors.status_bg).fg(colors.fg_dark),
+        ),
+    ]);
+
+    let status = Paragraph::new(bar).style(Style::default().bg(colors.status_bg));
+    f.render_widget(status, area);
 }
 
 fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
+    let colors = app.colors;
     let visible_width = area.width.saturating_sub(2);
     let visible_height = area.height.saturating_sub(2) as usize;
 
@@ -55,7 +84,7 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
             std::cmp::Ordering::Equal => String::new(),
         };
         format!(
-            "Part {}/{} | {}%{}",
+            " Part {}/{} | {}%{} ",
             app.reader.current_chapter + 1,
             app.reader.total_chapters,
             progress,
@@ -63,19 +92,26 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         )
     } else if app.reader.debug_mode && app.reader.is_loaded() {
         format!(
-            "Part {}/{} [DEBUG]",
+            " Part {}/{} [DEBUG] ",
             app.reader.current_chapter + 1,
             app.reader.total_chapters
         )
     } else {
-        "Reader".to_string()
+        " Reader ".to_string()
     };
 
-    let outer_block = Block::default().borders(Borders::ALL).title(title);
+    let outer_block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(colors.muted))
+        .title(Span::styled(
+            title,
+            Style::default().fg(colors.title).bold(),
+        ))
+        .style(Style::default().bg(colors.bg).fg(colors.fg));
+
     let inner_area = outer_block.inner(area);
     f.render_widget(outer_block, area);
 
-    // Center the reading column inside inner_area based on font_scale
     let target_width = app.reader.effective_width(area.width).saturating_sub(2);
     let text_area = if target_width < inner_area.width {
         let side_pad = (inner_area.width - target_width) / 2;
@@ -99,10 +135,12 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
+    let colors = app.colors;
+
     let items: Vec<ListItem> = if app.epub_files.is_empty() {
-        vec![ListItem::new(format!(
-            "No .epub files in {}",
-            app.books_dir.display()
+        vec![ListItem::new(Span::styled(
+            format!("No .epub files in {}", app.books_dir.display()),
+            Style::default().fg(colors.muted),
         ))]
     } else {
         app.epub_files
@@ -121,21 +159,38 @@ fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
                     .to_string_lossy()
                     .to_string();
 
+                let date_color = if last_read == "New" {
+                    colors.accent_green
+                } else {
+                    colors.muted
+                };
+
                 ListItem::new(Line::from(vec![
-                    Span::raw(display_name),
-                    Span::styled(
-                        format!(" ({})", last_read),
-                        Style::default().fg(Color::DarkGray),
-                    ),
+                    Span::styled(display_name, Style::default().fg(colors.fg)),
+                    Span::styled(format!(" ({})", last_read), Style::default().fg(date_color)),
                 ]))
             })
             .collect()
     };
 
-    let title = format!("Books ({})", app.books_dir.display());
+    let title = format!(" Books ({}) ", app.books_dir.display());
     let list = List::new(items)
-        .block(Block::default().borders(Borders::ALL).title(title))
-        .highlight_style(Style::default().bg(Color::White).fg(Color::Black));
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(colors.muted))
+                .title(Span::styled(
+                    title,
+                    Style::default().fg(colors.title).bold(),
+                ))
+                .style(Style::default().bg(colors.bg)),
+        )
+        .highlight_style(
+            Style::default()
+                .bg(colors.selection_bg)
+                .fg(colors.fg_bright)
+                .bold(),
+        );
 
     f.render_stateful_widget(list, area, &mut app.list_state);
 }

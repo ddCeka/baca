@@ -15,10 +15,10 @@
 - [x] Font size adjustment
   - [x] Increase/decrease font size
   - [x] Save preference per book
-- [ ] Color scheme/themes
-  - [ ] Light/dark mode
-  - [ ] Custom color schemes
-  - [ ] Save theme preference
+- [x] Color scheme/themes
+  - [x] Light/dark mode
+  - [x] Custom color schemes
+  - [x] Save theme preference
 - [ ] Text formatting
   - [ ] Line spacing adjustment
   - [ ] Margin control

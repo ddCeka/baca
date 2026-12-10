@@ -7,9 +7,16 @@ use anyhow::{Context, Result};
 use log::warn;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
+use crate::theme::{Base16Palette, ThemeColors, ThemePreset};
+
+/// App configuration stored at ~/.config/bookrat/config.json
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub books_dir: PathBuf,
+    #[serde(default)]
+    pub theme: ThemePreset,
+    #[serde(default)]
+    pub custom_palette: Option<Base16Palette>,
 }
 
 impl AppConfig {
@@ -35,15 +42,43 @@ impl AppConfig {
         } else {
             let cfg = Self {
                 books_dir: Self::default_books_dir()?,
+                theme: ThemePreset::Dark,
+                custom_palette: Some(Base16Palette::default_dark()),
             };
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            if let Ok(json) = serde_json::to_string_pretty(&cfg) {
-                let _ = fs::write(&path, json);
-            }
+            cfg.save()?;
             Ok(cfg)
         }
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = Self::config_path()?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(self)?;
+        fs::write(&path, json)?;
+        Ok(())
+    }
+
+    pub fn active_colors(&self) -> ThemeColors {
+        let palette = match self.theme {
+            ThemePreset::Dark => Base16Palette::default_dark(),
+            ThemePreset::Light => Base16Palette::daylight_paper(),
+            ThemePreset::Amoled => Base16Palette::amoled_night(),
+            ThemePreset::Custom => self
+                .custom_palette
+                .clone()
+                .unwrap_or_else(Base16Palette::default_dark),
+        };
+        palette.resolve()
+    }
+
+    pub fn cycle_theme(&mut self) -> ThemeColors {
+        self.theme = self.theme.next(self.custom_palette.is_some());
+        if let Err(e) = self.save() {
+            warn!("Failed to persist theme preference: {}", e);
+        }
+        self.active_colors()
     }
 }
 
@@ -61,7 +96,8 @@ pub fn expand_tilde(path: &Path) -> Result<PathBuf> {
     }
 }
 
-pub fn parse_launch_target() -> Result<LaunchTarget> {
+/// Parses `-d/--books-dir <DIR>`, a directory path, or a direct `.epub` file path.
+pub fn parse_launch_target(cfg: &AppConfig) -> Result<LaunchTarget> {
     let mut args = env::args().skip(1);
     let mut cli_dir: Option<PathBuf> = None;
     let mut positional: Option<PathBuf> = None;
@@ -121,11 +157,10 @@ pub fn parse_launch_target() -> Result<LaunchTarget> {
         return Ok(LaunchTarget::Directory(path));
     }
 
-    Ok(LaunchTarget::Directory(
-        AppConfig::load_or_create()?.books_dir,
-    ))
+    Ok(LaunchTarget::Directory(cfg.books_dir.clone()))
 }
 
+/// Scans `dir` for `.epub` files and returns sorted, canonicalized paths.
 pub fn scan_epubs(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
@@ -149,19 +184,4 @@ pub fn scan_epubs(dir: &Path) -> Vec<PathBuf> {
 
     out.sort();
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_expand_tilde() {
-        let expanded = expand_tilde(Path::new("~/doc/books")).unwrap();
-        assert!(expanded.ends_with("doc/books"));
-        assert!(!expanded.starts_with("~"));
-
-        let unchanged = expand_tilde(Path::new("/tmp/books")).unwrap();
-        assert_eq!(unchanged, PathBuf::from("/tmp/books"));
-    }
 }

@@ -2,6 +2,7 @@ mod bookmark;
 mod config;
 mod reader;
 mod regex_patterns;
+mod theme;
 mod ui;
 
 use std::{
@@ -22,8 +23,9 @@ use ratatui::{backend::CrosstermBackend, widgets::ListState, Terminal};
 use simplelog::{Config, LevelFilter, WriteLogger};
 
 use crate::bookmark::Bookmarks;
-use crate::config::{parse_launch_target, scan_epubs, LaunchTarget};
+use crate::config::{parse_launch_target, scan_epubs, AppConfig, LaunchTarget};
 use crate::reader::BookReader;
+use crate::theme::ThemeColors;
 
 /// RAII wrapper so Termux never gets stuck in raw mode on panic or early return.
 struct TerminalGuard {
@@ -56,6 +58,8 @@ pub enum Mode {
 }
 
 pub struct App {
+    pub config: AppConfig,
+    pub colors: ThemeColors,
     pub epub_files: Vec<PathBuf>,
     pub list_state: ListState,
     pub reader: BookReader,
@@ -65,9 +69,10 @@ pub struct App {
 }
 
 impl App {
-    fn new(target: LaunchTarget) -> Result<Self> {
+    fn new(config: AppConfig, target: LaunchTarget) -> Result<Self> {
+        let colors = config.active_colors();
         let bookmarks = Bookmarks::load().context("Failed to load bookmarks")?;
-        let reader = BookReader::new()?;
+        let reader = BookReader::new(colors)?;
 
         let (books_dir, initial_file) = match target {
             LaunchTarget::Directory(dir) => {
@@ -99,6 +104,8 @@ impl App {
         }
 
         let mut app = Self {
+            config,
+            colors,
             epub_files,
             list_state,
             reader,
@@ -111,7 +118,7 @@ impl App {
             if let Some(pos) = app.epub_files.iter().position(|p| p == &file_path) {
                 app.list_state.select(Some(pos));
             }
-            if app.reader.load_epub(&file_path, &app.bookmarks) {
+            if app.reader.load_epub(&file_path, &app.bookmarks, app.colors) {
                 app.mode = Mode::Content;
             }
         }
@@ -127,10 +134,16 @@ impl App {
             self.list_state.select(Some(0));
         }
     }
+
+    fn cycle_theme(&mut self) {
+        self.colors = self.config.cycle_theme();
+        self.reader.update_content(self.colors);
+    }
 }
 
 fn main() -> Result<()> {
-    let target = parse_launch_target()?;
+    let app_config = AppConfig::load_or_create()?;
+    let target = parse_launch_target(&app_config)?;
 
     let log_path = Bookmarks::default_path()?
         .parent()
@@ -143,7 +156,7 @@ fn main() -> Result<()> {
         File::create(log_path)?,
     );
 
-    let mut app = App::new(target)?;
+    let mut app = App::new(app_config, target)?;
     let mut guard = TerminalGuard::new()?;
 
     run_app(&mut guard.terminal, &mut app)
@@ -167,6 +180,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
 
                 match key.code {
                     KeyCode::Char('q') => return Ok(()),
+                    KeyCode::Char('t') => app.cycle_theme(),
                     KeyCode::Char('j') | KeyCode::Down => {
                         if app.mode == Mode::FileList {
                             if !app.epub_files.is_empty() {
@@ -202,34 +216,36 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     }
                     KeyCode::Char('h') | KeyCode::Left => {
                         if app.mode == Mode::Content {
-                            app.reader.prev_chapter(&mut app.bookmarks);
+                            app.reader.prev_chapter(&mut app.bookmarks, app.colors);
                         }
                     }
                     KeyCode::Char('l') | KeyCode::Right => {
                         if app.mode == Mode::Content {
-                            app.reader.next_chapter(&mut app.bookmarks);
+                            app.reader.next_chapter(&mut app.bookmarks, app.colors);
                         }
                     }
                     KeyCode::Char('+') | KeyCode::Char('=') => {
                         if app.mode == Mode::Content {
-                            app.reader.adjust_font_scale(1, &mut app.bookmarks);
+                            app.reader
+                                .adjust_font_scale(1, &mut app.bookmarks, app.colors);
                         }
                     }
                     KeyCode::Char('-') | KeyCode::Char('_') => {
                         if app.mode == Mode::Content {
-                            app.reader.adjust_font_scale(-1, &mut app.bookmarks);
+                            app.reader
+                                .adjust_font_scale(-1, &mut app.bookmarks, app.colors);
                         }
                     }
                     KeyCode::Char('0') => {
                         if app.mode == Mode::Content {
-                            app.reader.reset_font_scale(&mut app.bookmarks);
+                            app.reader.reset_font_scale(&mut app.bookmarks, app.colors);
                         }
                     }
                     KeyCode::Enter => {
                         if app.mode == Mode::FileList {
                             if let Some(idx) = app.list_state.selected() {
                                 if let Some(path) = app.epub_files.get(idx).cloned() {
-                                    if app.reader.load_epub(&path, &app.bookmarks) {
+                                    if app.reader.load_epub(&path, &app.bookmarks, app.colors) {
                                         app.mode = Mode::Content;
                                     }
                                 }
@@ -263,7 +279,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     }
                     KeyCode::Char('d') => {
                         if app.mode == Mode::Content {
-                            app.reader.toggle_debug();
+                            app.reader.toggle_debug(app.colors);
                         }
                     }
                     _ => {}
