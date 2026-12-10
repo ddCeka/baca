@@ -37,7 +37,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     let help_text = match app.mode {
         Mode::FileList => "↑/↓ j/k: Move | Enter: Open | r: Refresh | q: Quit",
-        Mode::Content => "↑/↓ j/k: Scroll | ←/→ h/l: Chapter | b/Tab: Books | q: Quit",
+        Mode::Content => "↑/↓: Scroll | ←/→: Chap | +/-: Size | 0: Reset | b: Books | q: Quit",
     };
     let help = Paragraph::new(help_text).style(Style::default().fg(Color::DarkGray));
     f.render_widget(help, chunks[1]);
@@ -49,11 +49,17 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
 
     let title = if app.reader.is_loaded() && !app.reader.debug_mode {
         let progress = app.reader.chapter_progress(visible_width, visible_height);
+        let scale_label = match app.reader.font_scale.cmp(&0) {
+            std::cmp::Ordering::Greater => format!(" | Size +{}", app.reader.font_scale),
+            std::cmp::Ordering::Less => format!(" | Size {}", app.reader.font_scale),
+            std::cmp::Ordering::Equal => String::new(),
+        };
         format!(
-            "Part {}/{} | {}%",
+            "Part {}/{} | {}%{}",
             app.reader.current_chapter + 1,
             app.reader.total_chapters,
-            progress
+            progress,
+            scale_label
         )
     } else if app.reader.debug_mode && app.reader.is_loaded() {
         format!(
@@ -65,12 +71,31 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         "Reader".to_string()
     };
 
+    let outer_block = Block::default().borders(Borders::ALL).title(title);
+    let inner_area = outer_block.inner(area);
+    f.render_widget(outer_block, area);
+
+    // Center the reading column inside inner_area based on font_scale
+    let target_width = app.reader.effective_width(area.width).saturating_sub(2);
+    let text_area = if target_width < inner_area.width {
+        let side_pad = (inner_area.width - target_width) / 2;
+        Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Length(side_pad),
+                Constraint::Length(target_width),
+                Constraint::Min(0),
+            ])
+            .split(inner_area)[1]
+    } else {
+        inner_area
+    };
+
     let paragraph = Paragraph::new(app.reader.styled_lines.clone())
-        .block(Block::default().borders(Borders::ALL).title(title))
         .wrap(Wrap { trim: false })
         .scroll((app.reader.scroll_offset.min(u16::MAX as usize) as u16, 0));
 
-    f.render_widget(paragraph, area);
+    f.render_widget(paragraph, text_area);
 }
 
 fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {

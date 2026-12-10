@@ -4,11 +4,17 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
+fn default_font_scale() -> i8 {
+    0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
     pub chapter: usize,
     pub scroll_offset: usize,
     pub last_read: chrono::DateTime<chrono::Utc>,
+    #[serde(default = "default_font_scale")]
+    pub font_scale: i8,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -63,13 +69,20 @@ impl Bookmarks {
         self.books.get(path)
     }
 
-    pub fn update_bookmark(&mut self, path: &str, chapter: usize, scroll_offset: usize) {
+    pub fn update_bookmark(
+        &mut self,
+        path: &str,
+        chapter: usize,
+        scroll_offset: usize,
+        font_scale: i8,
+    ) {
         self.books.insert(
             path.to_string(),
             Bookmark {
                 chapter,
                 scroll_offset,
                 last_read: chrono::Utc::now(),
+                font_scale,
             },
         );
         if let Err(e) = self.save() {

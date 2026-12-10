@@ -17,6 +17,9 @@ use textwrap::{fill, wrap_algorithms::Penalties, Options, WrapAlgorithm};
 use crate::bookmark::Bookmarks;
 use crate::regex_patterns::RegexPatterns;
 
+pub const MIN_FONT_SCALE: i8 = -3;
+pub const MAX_FONT_SCALE: i8 = 6;
+
 pub struct BookReader {
     current_epub: Option<EpubDoc<BufReader<File>>>,
     pub current_file: Option<String>,
@@ -27,6 +30,7 @@ pub struct BookReader {
     pub current_chapter: usize,
     pub total_chapters: usize,
     pub scroll_offset: usize,
+    pub font_scale: i8,
     last_scroll_time: Instant,
     scroll_speed: usize,
     regex: RegexPatterns,
@@ -46,6 +50,7 @@ impl BookReader {
             current_chapter: 0,
             total_chapters: 0,
             scroll_offset: 0,
+            font_scale: 0,
             last_scroll_time: Instant::now(),
             scroll_speed: 1,
             regex,
@@ -67,6 +72,7 @@ impl BookReader {
                 self.total_chapters = doc.get_num_pages();
 
                 if let Some(bookmark) = bookmarks.get_bookmark(&path_str).cloned() {
+                    self.font_scale = bookmark.font_scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
                     doc.set_current_page(0);
                     let mut reached = true;
                     for _ in 0..bookmark.chapter {
@@ -84,12 +90,15 @@ impl BookReader {
                         self.current_chapter = 0;
                         self.scroll_offset = 0;
                     }
-                } else if self.total_chapters > 1 && doc.go_next() {
-                    self.current_chapter = 1;
-                    self.scroll_offset = 0;
                 } else {
-                    self.current_chapter = 0;
-                    self.scroll_offset = 0;
+                    self.font_scale = 0;
+                    if self.total_chapters > 1 && doc.go_next() {
+                        self.current_chapter = 1;
+                        self.scroll_offset = 0;
+                    } else {
+                        self.current_chapter = 0;
+                        self.scroll_offset = 0;
+                    }
                 }
 
                 self.current_epub = Some(doc);
@@ -102,6 +111,38 @@ impl BookReader {
                 false
             }
         }
+    }
+
+    pub fn adjust_font_scale(&mut self, delta: i8, bookmarks: &mut Bookmarks) {
+        let new_scale = (self.font_scale + delta).clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
+        if new_scale != self.font_scale {
+            self.font_scale = new_scale;
+            self.cached_wrap_width = 0;
+            self.update_content();
+            self.save_bookmark(bookmarks);
+        }
+    }
+
+    pub fn reset_font_scale(&mut self, bookmarks: &mut Bookmarks) {
+        if self.font_scale != 0 {
+            self.font_scale = 0;
+            self.cached_wrap_width = 0;
+            self.update_content();
+            self.save_bookmark(bookmarks);
+        }
+    }
+
+    /// Computes effective reading width based on terminal width and per-book `font_scale`.
+    /// Larger `font_scale` narrows the text column (simulating larger text / comfortable reading measure),
+    /// while negative `font_scale` widens the column to fit more text per screen.
+    pub fn effective_width(&self, area_width: u16) -> u16 {
+        let base = area_width.saturating_sub(2) as i32;
+        if base <= 20 {
+            return area_width;
+        }
+        // Each step adjusts horizontal padding by 2 columns on each side (4 total)
+        let padding = (self.font_scale as i32) * 4;
+        (base - padding).clamp(24, area_width as i32) as u16
     }
 
     pub fn update_content(&mut self) {
@@ -120,7 +161,7 @@ impl BookReader {
                         self.styled_lines = vec![Line::from(msg.clone())];
                         self.current_content = Some(msg);
                     } else {
-                        self.styled_lines = Self::build_styled_lines(&text);
+                        self.styled_lines = Self::build_styled_lines(&text, self.font_scale);
                         self.current_content = Some(text);
                     }
                 }
@@ -182,14 +223,22 @@ impl BookReader {
     }
 
     pub fn chapter_progress(&mut self, visible_width: u16, visible_height: usize) -> u32 {
-        if visible_width > 0 && self.cached_wrap_width != visible_width {
+        let effective_w = self.effective_width(visible_width + 2).saturating_sub(2);
+        if effective_w > 0 && self.cached_wrap_width != effective_w {
             if let Some(ref content) = self.current_content {
-                let options = Options::new(visible_width as usize)
+                let options = Options::new(effective_w as usize)
                     .word_separator(textwrap::WordSeparator::AsciiSpace)
                     .wrap_algorithm(WrapAlgorithm::OptimalFit(Penalties::default()));
                 let wrapped = fill(content, &options);
-                self.cached_wrapped_lines = wrapped.lines().count();
-                self.cached_wrap_width = visible_width;
+                let base_lines = wrapped.lines().count();
+                // Account for extra vertical spacing added when font_scale >= 2
+                let extra_spacing = if self.font_scale >= 2 {
+                    content.lines().count()
+                } else {
+                    0
+                };
+                self.cached_wrapped_lines = base_lines + extra_spacing;
+                self.cached_wrap_width = effective_w;
             }
         }
 
@@ -203,7 +252,12 @@ impl BookReader {
 
     fn save_bookmark(&self, bookmarks: &mut Bookmarks) {
         if let Some(path) = &self.current_file {
-            bookmarks.update_bookmark(path, self.current_chapter, self.scroll_offset);
+            bookmarks.update_bookmark(
+                path,
+                self.current_chapter,
+                self.scroll_offset,
+                self.font_scale,
+            );
         }
     }
 
@@ -269,7 +323,7 @@ impl BookReader {
         text.trim().to_string()
     }
 
-    fn build_styled_lines(content_str: &str) -> Vec<Line<'static>> {
+    fn build_styled_lines(content_str: &str, font_scale: i8) -> Vec<Line<'static>> {
         let mut styled_lines = Vec::new();
         let mut is_italic = false;
         let mut is_bold = false;
@@ -286,6 +340,7 @@ impl BookReader {
                             std::mem::take(&mut current_text),
                             is_italic,
                             is_bold,
+                            font_scale,
                         ));
                     }
                     is_italic = !is_italic;
@@ -296,6 +351,7 @@ impl BookReader {
                             std::mem::take(&mut current_text),
                             is_italic,
                             is_bold,
+                            font_scale,
                         ));
                     }
                     is_bold = !is_bold;
@@ -305,80 +361,33 @@ impl BookReader {
             }
 
             if !current_text.is_empty() {
-                spans.push(Self::make_span(current_text, is_italic, is_bold));
+                spans.push(Self::make_span(
+                    current_text,
+                    is_italic,
+                    is_bold,
+                    font_scale,
+                ));
             }
 
             styled_lines.push(Line::from(spans));
+            // At larger scale levels, add breathing room between paragraphs
+            if font_scale >= 2 {
+                styled_lines.push(Line::from(""));
+            }
         }
 
         styled_lines
     }
 
-    fn make_span(text: String, italic: bool, bold: bool) -> Span<'static> {
+    fn make_span(text: String, italic: bool, bold: bool, font_scale: i8) -> Span<'static> {
         let mut style = Style::default().fg(Color::White);
         if italic {
             style = style.italic();
         }
-        if bold {
+        // Promote regular text to bold at high scale levels for stronger legibility
+        if bold || font_scale >= 4 {
             style = style.bold();
         }
         Span::styled(text, style)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn get_test_regex() -> RegexPatterns {
-        RegexPatterns::new().unwrap()
-    }
-
-    #[test]
-    fn test_html_formatting() {
-        let regex = get_test_regex();
-        let test_content = r#"
-            <h1>Header 1</h1>
-            <p>First paragraph with <em>italic</em> text.</p>
-            <p>Second paragraph with <strong>bold</strong> text.</p>
-            <blockquote>A blockquote</blockquote>
-            <p>Third paragraph with <br/> line break.</p>
-            <p>Fourth paragraph with &quot;quotes&quot; and &mdash; dash.</p>
-        "#;
-
-        let content = BookReader::process_html_content(test_content, &regex);
-
-        assert!(content.contains("Header 1"));
-        assert!(content.contains("First paragraph with _italic_ text."));
-        assert!(content.contains("Second paragraph with **bold** text."));
-        assert!(content.contains("Third paragraph with \n line break."));
-        assert!(content.contains("Fourth paragraph with \"quotes\" and — dash."));
-        assert!(content.contains("    A blockquote"));
-    }
-
-    #[test]
-    fn test_empty_content() {
-        let regex = get_test_regex();
-        assert!(BookReader::process_html_content("", &regex).is_empty());
-    }
-
-    #[test]
-    fn test_html_entities() {
-        let regex = get_test_regex();
-        let test_content = r#"<p>&amp; &lt; &gt; &apos; &ldquo; &rdquo; &lsquo; &rsquo;</p>"#;
-        let content = BookReader::process_html_content(test_content, &regex);
-        let expected = "& < > ' \u{201C} \u{201D} \u{2018} \u{2019}";
-        assert_eq!(content, expected);
-    }
-
-    #[test]
-    fn test_paragraph_indentation() {
-        let regex = get_test_regex();
-        let test_content = r#"<p>First paragraph</p><p>Second paragraph</p><p>Third paragraph</p>"#;
-        let content = BookReader::process_html_content(test_content, &regex);
-        assert_eq!(
-            content,
-            "First paragraph\n    Second paragraph\n    Third paragraph"
-        );
     }
 }

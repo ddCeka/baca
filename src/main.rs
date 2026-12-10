@@ -25,6 +25,7 @@ use crate::bookmark::Bookmarks;
 use crate::config::{parse_launch_target, scan_epubs, LaunchTarget};
 use crate::reader::BookReader;
 
+/// RAII wrapper so Termux never gets stuck in raw mode on panic or early return.
 struct TerminalGuard {
     terminal: Terminal<CrosstermBackend<Stdout>>,
 }
@@ -207,6 +208,21 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     KeyCode::Char('l') | KeyCode::Right => {
                         if app.mode == Mode::Content {
                             app.reader.next_chapter(&mut app.bookmarks);
+                        }
+                    }
+                    KeyCode::Char('+') | KeyCode::Char('=') => {
+                        if app.mode == Mode::Content {
+                            app.reader.adjust_font_scale(1, &mut app.bookmarks);
+                        }
+                    }
+                    KeyCode::Char('-') | KeyCode::Char('_') => {
+                        if app.mode == Mode::Content {
+                            app.reader.adjust_font_scale(-1, &mut app.bookmarks);
+                        }
+                    }
+                    KeyCode::Char('0') => {
+                        if app.mode == Mode::Content {
+                            app.reader.reset_font_scale(&mut app.bookmarks);
                         }
                     }
                     KeyCode::Enter => {

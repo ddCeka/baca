@@ -12,9 +12,9 @@
   - [ ] Jump to specific result
 
 ## Reading Preferences
-- [ ] Font size adjustment
-  - [ ] Increase/decrease font size
-  - [ ] Save preference per book
+- [x] Font size adjustment
+  - [x] Increase/decrease font size
+  - [x] Save preference per book
 - [ ] Color scheme/themes
   - [ ] Light/dark mode
   - [ ] Custom color schemes
