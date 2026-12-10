@@ -19,10 +19,10 @@
   - [x] Light/dark mode
   - [x] Custom color schemes
   - [x] Save theme preference
-- [ ] Text formatting
-  - [ ] Line spacing adjustment
-  - [ ] Margin control
-  - [ ] Paragraph spacing
+- [x] Text formatting
+  - [x] Line spacing adjustment
+  - [x] Margin control
+  - [x] Paragraph spacing
 - [ ] Reading mode
   - [ ] Justified text
   - [ ] Line length control

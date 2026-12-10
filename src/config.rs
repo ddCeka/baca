@@ -9,6 +9,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::theme::{Base16Palette, ThemeColors, ThemePreset};
 
+pub const MIN_PARAGRAPH_SPACING: u8 = 0;
+pub const MAX_PARAGRAPH_SPACING: u8 = 3;
+pub const MIN_MARGIN: u16 = 0;
+pub const MAX_MARGIN: u16 = 20;
+
+fn default_paragraph_spacing() -> u8 {
+    0
+}
+
+fn default_margin() -> u16 {
+    1
+}
+
 /// App configuration stored at ~/.config/bookrat/config.json
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -17,6 +30,12 @@ pub struct AppConfig {
     pub theme: ThemePreset,
     #[serde(default)]
     pub custom_palette: Option<Base16Palette>,
+    #[serde(default = "default_paragraph_spacing")]
+    pub paragraph_spacing: u8,
+    #[serde(default = "default_margin")]
+    pub margin: u16,
+    #[serde(default)]
+    pub line_spacing: bool,
 }
 
 impl AppConfig {
@@ -38,12 +57,19 @@ impl AppConfig {
             let mut cfg: Self = serde_json::from_str(&content)
                 .with_context(|| format!("Failed to parse config file: {:?}", path))?;
             cfg.books_dir = expand_tilde(&cfg.books_dir)?;
+            cfg.paragraph_spacing = cfg
+                .paragraph_spacing
+                .clamp(MIN_PARAGRAPH_SPACING, MAX_PARAGRAPH_SPACING);
+            cfg.margin = cfg.margin.clamp(MIN_MARGIN, MAX_MARGIN);
             Ok(cfg)
         } else {
             let cfg = Self {
                 books_dir: Self::default_books_dir()?,
                 theme: ThemePreset::Dark,
                 custom_palette: Some(Base16Palette::default_dark()),
+                paragraph_spacing: default_paragraph_spacing(),
+                margin: default_margin(),
+                line_spacing: false,
             };
             cfg.save()?;
             Ok(cfg)
@@ -75,10 +101,39 @@ impl AppConfig {
 
     pub fn cycle_theme(&mut self) -> ThemeColors {
         self.theme = self.theme.next(self.custom_palette.is_some());
-        if let Err(e) = self.save() {
-            warn!("Failed to persist theme preference: {}", e);
-        }
+        self.persist();
         self.active_colors()
+    }
+
+    pub fn cycle_paragraph_spacing(&mut self) -> u8 {
+        self.paragraph_spacing = if self.paragraph_spacing >= MAX_PARAGRAPH_SPACING {
+            MIN_PARAGRAPH_SPACING
+        } else {
+            self.paragraph_spacing + 1
+        };
+        self.persist();
+        self.paragraph_spacing
+    }
+
+    pub fn toggle_line_spacing(&mut self) -> bool {
+        self.line_spacing = !self.line_spacing;
+        self.persist();
+        self.line_spacing
+    }
+
+    pub fn adjust_margin(&mut self, delta: i16) -> u16 {
+        let next = (self.margin as i16 + delta).clamp(MIN_MARGIN as i16, MAX_MARGIN as i16) as u16;
+        if next != self.margin {
+            self.margin = next;
+            self.persist();
+        }
+        self.margin
+    }
+
+    fn persist(&self) {
+        if let Err(e) = self.save() {
+            warn!("Failed to persist config preference: {}", e);
+        }
     }
 }
 

@@ -24,7 +24,7 @@ use simplelog::{Config, LevelFilter, WriteLogger};
 
 use crate::bookmark::Bookmarks;
 use crate::config::{parse_launch_target, scan_epubs, AppConfig, LaunchTarget};
-use crate::reader::BookReader;
+use crate::reader::{BookReader, LayoutPrefs};
 use crate::theme::ThemeColors;
 
 /// RAII wrapper so Termux never gets stuck in raw mode on panic or early return.
@@ -118,12 +118,24 @@ impl App {
             if let Some(pos) = app.epub_files.iter().position(|p| p == &file_path) {
                 app.list_state.select(Some(pos));
             }
-            if app.reader.load_epub(&file_path, &app.bookmarks, app.colors) {
+            let prefs = app.layout_prefs();
+            if app
+                .reader
+                .load_epub(&file_path, &app.bookmarks, app.colors, prefs)
+            {
                 app.mode = Mode::Content;
             }
         }
 
         Ok(app)
+    }
+
+    pub fn layout_prefs(&self) -> LayoutPrefs {
+        LayoutPrefs {
+            paragraph_spacing: self.config.paragraph_spacing,
+            margin: self.config.margin,
+            line_spacing: self.config.line_spacing,
+        }
     }
 
     fn refresh_books(&mut self) {
@@ -137,7 +149,26 @@ impl App {
 
     fn cycle_theme(&mut self) {
         self.colors = self.config.cycle_theme();
-        self.reader.update_content(self.colors);
+        let prefs = self.layout_prefs();
+        self.reader.update_content(self.colors, prefs);
+    }
+
+    fn cycle_paragraph_spacing(&mut self) {
+        self.config.cycle_paragraph_spacing();
+        let prefs = self.layout_prefs();
+        self.reader.update_content(self.colors, prefs);
+    }
+
+    fn toggle_line_spacing(&mut self) {
+        self.config.toggle_line_spacing();
+        let prefs = self.layout_prefs();
+        self.reader.update_content(self.colors, prefs);
+    }
+
+    fn adjust_margin(&mut self, delta: i16) {
+        self.config.adjust_margin(delta);
+        let prefs = self.layout_prefs();
+        self.reader.update_content(self.colors, prefs);
     }
 }
 
@@ -178,6 +209,8 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     continue;
                 }
 
+                let prefs = app.layout_prefs();
+
                 match key.code {
                     KeyCode::Char('q') => return Ok(()),
                     KeyCode::Char('t') => app.cycle_theme(),
@@ -216,36 +249,64 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     }
                     KeyCode::Char('h') | KeyCode::Left => {
                         if app.mode == Mode::Content {
-                            app.reader.prev_chapter(&mut app.bookmarks, app.colors);
+                            app.reader
+                                .prev_chapter(&mut app.bookmarks, app.colors, prefs);
                         }
                     }
                     KeyCode::Char('l') | KeyCode::Right => {
                         if app.mode == Mode::Content {
-                            app.reader.next_chapter(&mut app.bookmarks, app.colors);
+                            app.reader
+                                .next_chapter(&mut app.bookmarks, app.colors, prefs);
                         }
                     }
                     KeyCode::Char('+') | KeyCode::Char('=') => {
                         if app.mode == Mode::Content {
                             app.reader
-                                .adjust_font_scale(1, &mut app.bookmarks, app.colors);
+                                .adjust_font_scale(1, &mut app.bookmarks, app.colors, prefs);
                         }
                     }
                     KeyCode::Char('-') | KeyCode::Char('_') => {
                         if app.mode == Mode::Content {
                             app.reader
-                                .adjust_font_scale(-1, &mut app.bookmarks, app.colors);
+                                .adjust_font_scale(-1, &mut app.bookmarks, app.colors, prefs);
                         }
                     }
                     KeyCode::Char('0') => {
                         if app.mode == Mode::Content {
-                            app.reader.reset_font_scale(&mut app.bookmarks, app.colors);
+                            app.reader
+                                .reset_font_scale(&mut app.bookmarks, app.colors, prefs);
+                        }
+                    }
+                    KeyCode::Char('p') => {
+                        if app.mode == Mode::Content {
+                            app.cycle_paragraph_spacing();
+                        }
+                    }
+                    KeyCode::Char('s') => {
+                        if app.mode == Mode::Content {
+                            app.toggle_line_spacing();
+                        }
+                    }
+                    KeyCode::Char(']') => {
+                        if app.mode == Mode::Content {
+                            app.adjust_margin(1);
+                        }
+                    }
+                    KeyCode::Char('[') => {
+                        if app.mode == Mode::Content {
+                            app.adjust_margin(-1);
                         }
                     }
                     KeyCode::Enter => {
                         if app.mode == Mode::FileList {
                             if let Some(idx) = app.list_state.selected() {
                                 if let Some(path) = app.epub_files.get(idx).cloned() {
-                                    if app.reader.load_epub(&path, &app.bookmarks, app.colors) {
+                                    if app.reader.load_epub(
+                                        &path,
+                                        &app.bookmarks,
+                                        app.colors,
+                                        prefs,
+                                    ) {
                                         app.mode = Mode::Content;
                                     }
                                 }
@@ -279,7 +340,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     }
                     KeyCode::Char('d') => {
                         if app.mode == Mode::Content {
-                            app.reader.toggle_debug(app.colors);
+                            app.reader.toggle_debug(app.colors, prefs);
                         }
                     }
                     _ => {}

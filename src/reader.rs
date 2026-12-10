@@ -21,6 +21,13 @@ use crate::theme::ThemeColors;
 pub const MIN_FONT_SCALE: i8 = -3;
 pub const MAX_FONT_SCALE: i8 = 6;
 
+#[derive(Debug, Clone, Copy)]
+pub struct LayoutPrefs {
+    pub paragraph_spacing: u8,
+    pub margin: u16,
+    pub line_spacing: bool,
+}
+
 pub struct BookReader {
     current_epub: Option<EpubDoc<BufReader<File>>>,
     pub current_file: Option<String>,
@@ -28,6 +35,7 @@ pub struct BookReader {
     pub styled_lines: Vec<Line<'static>>,
     cached_wrap_width: u16,
     cached_wrapped_lines: usize,
+    cached_line_spacing: bool,
     pub current_chapter: usize,
     pub total_chapters: usize,
     pub scroll_offset: usize,
@@ -51,6 +59,7 @@ impl BookReader {
             ))],
             cached_wrap_width: 0,
             cached_wrapped_lines: 0,
+            cached_line_spacing: false,
             current_chapter: 0,
             total_chapters: 0,
             scroll_offset: 0,
@@ -66,7 +75,13 @@ impl BookReader {
         self.current_epub.is_some()
     }
 
-    pub fn load_epub(&mut self, path: &Path, bookmarks: &Bookmarks, colors: ThemeColors) -> bool {
+    pub fn load_epub(
+        &mut self,
+        path: &Path,
+        bookmarks: &Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) -> bool {
         let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let path_str = canonical.to_string_lossy().to_string();
         info!("Attempting to load EPUB: {}", path_str);
@@ -107,7 +122,7 @@ impl BookReader {
 
                 self.current_epub = Some(doc);
                 self.current_file = Some(path_str);
-                self.update_content(colors);
+                self.update_content(colors, prefs);
                 true
             }
             Err(e) => {
@@ -117,35 +132,52 @@ impl BookReader {
         }
     }
 
-    pub fn adjust_font_scale(&mut self, delta: i8, bookmarks: &mut Bookmarks, colors: ThemeColors) {
+    pub fn adjust_font_scale(
+        &mut self,
+        delta: i8,
+        bookmarks: &mut Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) {
         let new_scale = (self.font_scale + delta).clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
         if new_scale != self.font_scale {
             self.font_scale = new_scale;
             self.cached_wrap_width = 0;
-            self.update_content(colors);
+            self.update_content(colors, prefs);
             self.save_bookmark(bookmarks);
         }
     }
 
-    pub fn reset_font_scale(&mut self, bookmarks: &mut Bookmarks, colors: ThemeColors) {
+    pub fn reset_font_scale(
+        &mut self,
+        bookmarks: &mut Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) {
         if self.font_scale != 0 {
             self.font_scale = 0;
             self.cached_wrap_width = 0;
-            self.update_content(colors);
+            self.update_content(colors, prefs);
             self.save_bookmark(bookmarks);
         }
     }
 
-    pub fn effective_width(&self, area_width: u16) -> u16 {
-        let base = area_width.saturating_sub(2) as i32;
-        if base <= 20 {
-            return area_width;
+    /// Computes inner text column width from available inner box width, user margin, and font_scale.
+    pub fn effective_text_width(&self, inner_width: u16, margin: u16) -> u16 {
+        let after_margin = inner_width.saturating_sub(margin.saturating_mul(2)) as i32;
+        if after_margin <= 20 {
+            return inner_width.max(1);
         }
-        let padding = (self.font_scale as i32) * 4;
-        (base - padding).clamp(24, area_width as i32) as u16
+        let scale_padding = (self.font_scale as i32) * 4;
+        (after_margin - scale_padding).clamp(20, after_margin) as u16
     }
 
-    pub fn update_content(&mut self, colors: ThemeColors) {
+    fn effective_paragraph_blank_lines(&self, prefs: LayoutPrefs) -> usize {
+        let scale_bonus = if self.font_scale >= 2 { 1 } else { 0 };
+        (prefs.paragraph_spacing as usize) + scale_bonus
+    }
+
+    pub fn update_content(&mut self, colors: ThemeColors, prefs: LayoutPrefs) {
         self.cached_wrap_width = 0;
 
         if let Some(doc) = &mut self.current_epub {
@@ -171,8 +203,9 @@ impl BookReader {
                         ))];
                         self.current_content = Some(msg);
                     } else {
+                        let blank_lines = self.effective_paragraph_blank_lines(prefs);
                         self.styled_lines =
-                            Self::build_styled_lines(&text, self.font_scale, colors);
+                            Self::build_styled_lines(&text, self.font_scale, blank_lines, colors);
                         self.current_content = Some(text);
                     }
                 }
@@ -192,23 +225,47 @@ impl BookReader {
         }
     }
 
-    pub fn next_chapter(&mut self, bookmarks: &mut Bookmarks, colors: ThemeColors) {
+    /// Returns styled lines ready for `Paragraph`, pre-wrapped when `line_spacing` (double spacing) is enabled.
+    pub fn render_lines(&self, text_width: u16, line_spacing: bool) -> Vec<Line<'static>> {
+        if !line_spacing || self.debug_mode || text_width == 0 {
+            return self.styled_lines.clone();
+        }
+        let wrapped = wrap_styled_lines(&self.styled_lines, text_width as usize);
+        let mut spaced = Vec::with_capacity(wrapped.len() * 2);
+        for line in wrapped {
+            spaced.push(line);
+            spaced.push(Line::from(""));
+        }
+        spaced
+    }
+
+    pub fn next_chapter(
+        &mut self,
+        bookmarks: &mut Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) {
         if let Some(doc) = &mut self.current_epub {
             if self.current_chapter < self.total_chapters.saturating_sub(1) && doc.go_next() {
                 self.current_chapter += 1;
                 self.scroll_offset = 0;
-                self.update_content(colors);
+                self.update_content(colors, prefs);
                 self.save_bookmark(bookmarks);
             }
         }
     }
 
-    pub fn prev_chapter(&mut self, bookmarks: &mut Bookmarks, colors: ThemeColors) {
+    pub fn prev_chapter(
+        &mut self,
+        bookmarks: &mut Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) {
         if let Some(doc) = &mut self.current_epub {
             if self.current_chapter > 0 && doc.go_prev() {
                 self.current_chapter -= 1;
                 self.scroll_offset = 0;
-                self.update_content(colors);
+                self.update_content(colors, prefs);
                 self.save_bookmark(bookmarks);
             }
         }
@@ -236,27 +293,36 @@ impl BookReader {
         self.save_bookmark(bookmarks);
     }
 
-    pub fn toggle_debug(&mut self, colors: ThemeColors) {
+    pub fn toggle_debug(&mut self, colors: ThemeColors, prefs: LayoutPrefs) {
         self.debug_mode = !self.debug_mode;
-        self.update_content(colors);
+        self.update_content(colors, prefs);
     }
 
-    pub fn chapter_progress(&mut self, visible_width: u16, visible_height: usize) -> u32 {
-        let effective_w = self.effective_width(visible_width + 2).saturating_sub(2);
-        if effective_w > 0 && self.cached_wrap_width != effective_w {
+    pub fn chapter_progress(
+        &mut self,
+        text_width: u16,
+        visible_height: usize,
+        prefs: LayoutPrefs,
+    ) -> u32 {
+        if text_width > 0
+            && (self.cached_wrap_width != text_width
+                || self.cached_line_spacing != prefs.line_spacing)
+        {
             if let Some(ref content) = self.current_content {
-                let options = Options::new(effective_w as usize)
+                let options = Options::new(text_width as usize)
                     .word_separator(textwrap::WordSeparator::AsciiSpace)
                     .wrap_algorithm(WrapAlgorithm::OptimalFit(Penalties::default()));
                 let wrapped = fill(content, &options);
                 let base_lines = wrapped.lines().count();
-                let extra_spacing = if self.font_scale >= 2 {
-                    content.lines().count()
-                } else {
-                    0
-                };
-                self.cached_wrapped_lines = base_lines + extra_spacing;
-                self.cached_wrap_width = effective_w;
+                let extra_para_lines =
+                    content.lines().count() * self.effective_paragraph_blank_lines(prefs);
+                let mut total = base_lines + extra_para_lines;
+                if prefs.line_spacing && !self.debug_mode {
+                    total *= 2;
+                }
+                self.cached_wrapped_lines = total;
+                self.cached_wrap_width = text_width;
+                self.cached_line_spacing = prefs.line_spacing;
             }
         }
 
@@ -344,13 +410,17 @@ impl BookReader {
     fn build_styled_lines(
         content_str: &str,
         font_scale: i8,
+        paragraph_blank_lines: usize,
         colors: ThemeColors,
     ) -> Vec<Line<'static>> {
         let mut styled_lines = Vec::new();
         let mut is_italic = false;
         let mut is_bold = false;
 
-        for line in content_str.lines() {
+        let all_lines: Vec<&str> = content_str.lines().collect();
+        let last_idx = all_lines.len().saturating_sub(1);
+
+        for (idx, line) in all_lines.into_iter().enumerate() {
             let mut spans = Vec::new();
             let mut current_text = String::new();
             let mut chars = line.chars().peekable();
@@ -395,8 +465,10 @@ impl BookReader {
             }
 
             styled_lines.push(Line::from(spans));
-            if font_scale >= 2 {
-                styled_lines.push(Line::from(""));
+            if idx < last_idx {
+                for _ in 0..paragraph_blank_lines {
+                    styled_lines.push(Line::from(""));
+                }
             }
         }
 
@@ -412,13 +484,49 @@ impl BookReader {
     ) -> Span<'static> {
         let mut style = Style::default().fg(colors.fg);
         if italic {
-            // Use Base16 base0E subtle accent + italic so emphasis stands out even on fonts lacking true italics
             style = style.fg(colors.italic_fg).italic();
         }
         if bold || font_scale >= 4 {
-            // Use Base16 base07 brightest foreground for bold emphasis
             style = style.fg(colors.fg_bright).bold();
         }
         Span::styled(text, style)
     }
+}
+
+/// Word-wraps styled `Line`s to `max_width` characters while preserving per-span styles.
+fn wrap_styled_lines(lines: &[Line<'static>], max_width: usize) -> Vec<Line<'static>> {
+    let mut result = Vec::new();
+    for line in lines {
+        if line.spans.is_empty() {
+            result.push(Line::from(""));
+            continue;
+        }
+        let mut current_spans: Vec<Span<'static>> = Vec::new();
+        let mut current_len = 0usize;
+
+        for span in &line.spans {
+            let style = span.style;
+            let mut buf = String::new();
+
+            for ch in span.content.chars() {
+                if current_len >= max_width {
+                    if !buf.is_empty() {
+                        current_spans.push(Span::styled(std::mem::take(&mut buf), style));
+                    }
+                    result.push(Line::from(std::mem::take(&mut current_spans)));
+                    current_len = 0;
+                    if ch == ' ' {
+                        continue;
+                    }
+                }
+                buf.push(ch);
+                current_len += 1;
+            }
+            if !buf.is_empty() {
+                current_spans.push(Span::styled(buf, style));
+            }
+        }
+        result.push(Line::from(current_spans));
+    }
+    result
 }

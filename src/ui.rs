@@ -50,7 +50,9 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
 
     let help_text = match app.mode {
         Mode::FileList => "↑/↓: Move | Enter: Open | t: Theme | r: Refresh | q: Quit",
-        Mode::Content => "↑/↓: Scroll | ←/→: Chap | +/-: Size | t: Theme | b: Books | q: Quit",
+        Mode::Content => {
+            "↑/↓: Scroll | ←/→: Chap | +/-: Size | p/s: Space | [/]: Margin | t: Theme | b: Books"
+        }
     };
 
     let bar = Line::from(vec![
@@ -73,22 +75,50 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
 
 fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
     let colors = app.colors;
-    let visible_width = area.width.saturating_sub(2);
-    let visible_height = area.height.saturating_sub(2) as usize;
+    let prefs = app.layout_prefs();
+
+    let outer_block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(colors.muted))
+        .style(Style::default().bg(colors.bg).fg(colors.fg));
+
+    let inner_area = outer_block.inner(area);
+    let target_width = app
+        .reader
+        .effective_text_width(inner_area.width, prefs.margin);
+    let visible_height = inner_area.height as usize;
 
     let title = if app.reader.is_loaded() && !app.reader.debug_mode {
-        let progress = app.reader.chapter_progress(visible_width, visible_height);
-        let scale_label = match app.reader.font_scale.cmp(&0) {
-            std::cmp::Ordering::Greater => format!(" | Size +{}", app.reader.font_scale),
-            std::cmp::Ordering::Less => format!(" | Size {}", app.reader.font_scale),
-            std::cmp::Ordering::Equal => String::new(),
+        let progress = app
+            .reader
+            .chapter_progress(target_width, visible_height, prefs);
+
+        let mut badges = Vec::new();
+        if app.reader.font_scale != 0 {
+            badges.push(format!("Sz:{:+}", app.reader.font_scale));
+        }
+        if prefs.paragraph_spacing > 0 {
+            badges.push(format!("P:+{}", prefs.paragraph_spacing));
+        }
+        if prefs.line_spacing {
+            badges.push("2xLine".to_string());
+        }
+        if prefs.margin > 0 {
+            badges.push(format!("M:{}", prefs.margin));
+        }
+
+        let badge_str = if badges.is_empty() {
+            String::new()
+        } else {
+            format!(" | {}", badges.join(" "))
         };
+
         format!(
             " Part {}/{} | {}%{} ",
             app.reader.current_chapter + 1,
             app.reader.total_chapters,
             progress,
-            scale_label
+            badge_str
         )
     } else if app.reader.debug_mode && app.reader.is_loaded() {
         format!(
@@ -100,19 +130,12 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         " Reader ".to_string()
     };
 
-    let outer_block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(colors.muted))
-        .title(Span::styled(
-            title,
-            Style::default().fg(colors.title).bold(),
-        ))
-        .style(Style::default().bg(colors.bg).fg(colors.fg));
-
-    let inner_area = outer_block.inner(area);
+    let outer_block = outer_block.title(Span::styled(
+        title,
+        Style::default().fg(colors.title).bold(),
+    ));
     f.render_widget(outer_block, area);
 
-    let target_width = app.reader.effective_width(area.width).saturating_sub(2);
     let text_area = if target_width < inner_area.width {
         let side_pad = (inner_area.width - target_width) / 2;
         Layout::default()
@@ -127,9 +150,14 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         inner_area
     };
 
-    let paragraph = Paragraph::new(app.reader.styled_lines.clone())
-        .wrap(Wrap { trim: false })
-        .scroll((app.reader.scroll_offset.min(u16::MAX as usize) as u16, 0));
+    let lines = app.reader.render_lines(text_area.width, prefs.line_spacing);
+    let paragraph = if prefs.line_spacing {
+        Paragraph::new(lines).scroll((app.reader.scroll_offset.min(u16::MAX as usize) as u16, 0))
+    } else {
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .scroll((app.reader.scroll_offset.min(u16::MAX as usize) as u16, 0))
+    };
 
     f.render_widget(paragraph, text_area);
 }
