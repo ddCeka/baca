@@ -8,7 +8,7 @@ A terminal user interface (TUI) EPUB reader written in Rust, tailored for Termux
 - **Direct File Opening**: Open any `.epub` file or directory directly from the command line.
 - **Persistent Bookmarks**: Automatically saves your chapter, scroll position, and font scale per book.
 - **Typography & Layout Controls**: Adjust text width/scale, margins, line spacing, paragraph spacing, and full text justification on the fly.
-- **In-Chapter Search**: Live search with match highlighting, match counter, next/previous navigation, and case-sensitivity toggle.
+- **In-Chapter & Global Search**: Search within the active chapter (`/`) or across all chapters (`?`) with live match snippets, chapter numbers, match counters, and case-sensitivity toggling.
 - **Base16 Themes**: Built-in **Dark**, **Light**, and **AMOLED** (true black for OLED screens) presets, plus support for custom Base16 palettes.
 - **Debug Mode**: Inspect raw chapter XHTML/content directly inside the reader.
 
@@ -26,7 +26,7 @@ A terminal user interface (TUI) EPUB reader written in Rust, tailored for Termux
 3. Build and install:
    ```bash
    cargo build --release
-   cp target/release/baca \$PREFIX/bin/
+   cp target/release/baca $PREFIX/bin/
    ```
 
 ## Usage
@@ -78,18 +78,28 @@ baca [OPTIONS] [PATH]
 | `s` | Toggle double line spacing |
 | `[` / `]` | Decrease / increase horizontal margin (`0`–`20`) |
 | `/` | Start in-chapter search |
+| `?` | Open global search across all chapters |
 | `n` / `N` | Jump to next / previous search match |
 | `c` | Toggle search case sensitivity |
 | `Esc` | Clear active search (or return to Library view) |
 | `d` | Toggle raw HTML debug view |
 
-### Search Input Mode
+### Search Input Mode (`/`)
 
 | Key | Action |
 | :--- | :--- |
 | `Enter` | Confirm search and save position |
 | `Ctrl+C` / `Alt+C` | Toggle case sensitivity |
 | `Esc` | Cancel search and clear highlights |
+
+### Global Search Modal (`?`)
+
+| Key | Action |
+| :--- | :--- |
+| `Up` / `Down` (`Ctrl+P` / `Ctrl+N`) | Select previous / next match across chapters |
+| `Enter` | Jump to selected chapter and match |
+| `Ctrl+C` / `Alt+C` | Toggle case sensitivity |
+| `Esc` | Close global search modal |
 
 ## Configuration & Data
 
@@ -98,15 +108,6 @@ All data files are stored in `~/.config/baca/`:
 - `config.json`: Stores `books_dir`, active `theme`, `custom_palette` (Base16 hex values), and typography preferences (`paragraph_spacing`, `margin`, `line_spacing`, `justified`).
 - `bookmarks.json`: Stores reading progress (`chapter`, `scroll_offset`, `font_scale`, `last_read`) per book.
 - `baca.log`: Application runtime logs.
-
-## Dependencies
-
-- `ratatui` & `crossterm`: Terminal UI and input handling
-- `epub`: EPUB archive and spine parsing
-- `serde` & `serde_json`: Configuration and bookmark serialization
-- `chrono`: Bookmark timestamps
-- `regex` & `textwrap`: Text extraction and wrapping
-- `anyhow`, `log`, `simplelog`, `dirs`: Error handling, logging, and path resolution
 
 ## License
 
