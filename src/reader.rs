@@ -12,6 +12,7 @@ use ratatui::{
     style::{Style, Stylize},
     text::{Line, Span},
 };
+use regex::RegexBuilder;
 use textwrap::{fill, wrap_algorithms::Penalties, Options, WrapAlgorithm};
 
 use crate::bookmark::Bookmarks;
@@ -359,56 +360,37 @@ impl BookReader {
             return;
         }
 
-        let needle = if self.search_case_sensitive {
-            self.search_query.clone()
-        } else {
-            self.search_query.to_lowercase()
-        };
-        let needle_char_len = self.search_query.chars().count();
-        if needle_char_len == 0 {
+        let Ok(matcher) = RegexBuilder::new(&regex::escape(&self.search_query))
+            .case_insensitive(!self.search_case_sensitive)
+            .build()
+        else {
+            self.invalidate_caches();
             return;
-        }
+        };
 
+        let mut plain = String::new();
         for (line_idx, line) in self.styled_lines.iter().enumerate() {
-            let plain: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            plain.clear();
+            for span in &line.spans {
+                plain.push_str(span.content.as_ref());
+            }
             if plain.is_empty() {
                 continue;
             }
 
-            if self.search_case_sensitive {
-                let mut byte_offset = 0;
-                while let Some(pos) = plain[byte_offset..].find(&needle) {
-                    let abs_byte = byte_offset + pos;
-                    let char_start = plain[..abs_byte].chars().count();
-                    self.search_matches.push(SearchMatch {
-                        line_idx,
-                        char_start,
-                        char_len: needle_char_len,
-                    });
-                    byte_offset = abs_byte + needle.len().max(1);
-                }
-            } else {
-                let haystack_chars: Vec<char> = plain.chars().collect();
-                let needle_chars: Vec<char> = needle.chars().collect();
-                if haystack_chars.len() >= needle_chars.len() {
-                    let mut i = 0;
-                    while i <= haystack_chars.len() - needle_chars.len() {
-                        let matched = haystack_chars[i..i + needle_chars.len()]
-                            .iter()
-                            .zip(needle_chars.iter())
-                            .all(|(h, n)| h.to_lowercase().eq(n.to_lowercase()));
-                        if matched {
-                            self.search_matches.push(SearchMatch {
-                                line_idx,
-                                char_start: i,
-                                char_len: needle_chars.len(),
-                            });
-                            i += needle_chars.len();
-                        } else {
-                            i += 1;
-                        }
-                    }
-                }
+            let mut last_byte = 0;
+            let mut last_char = 0;
+            for mat in matcher.find_iter(&plain) {
+                let char_start = last_char + plain[last_byte..mat.start()].chars().count();
+                let char_len = plain[mat.start()..mat.end()].chars().count();
+                last_byte = mat.end();
+                last_char = char_start + char_len;
+
+                self.search_matches.push(SearchMatch {
+                    line_idx,
+                    char_start,
+                    char_len,
+                });
             }
         }
 
