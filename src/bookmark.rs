@@ -36,7 +36,7 @@ impl Bookmarks {
         let base_dir = dirs::home_dir()
             .context("Could not determine home directory")?
             .join(".config")
-            .join("bookrat");
+            .join("baca");
         fs::create_dir_all(&base_dir)
             .with_context(|| format!("Failed to create config directory: {:?}", base_dir))?;
         Ok(base_dir.join("bookmarks.json"))

@@ -1,8 +1,9 @@
 [package]
-name = "bookrat"
+name = "baca"
 version = "0.1.0"
 edition = "2021"
 authors = ["ddCeka"]
+license = "MIT"
 description = "A TUI EPUB reader application"
 
 [dependencies]

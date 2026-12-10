@@ -22,7 +22,6 @@ fn default_margin() -> u16 {
     1
 }
 
-/// App configuration stored at ~/.config/bookrat/config.json
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub books_dir: PathBuf,
@@ -48,7 +47,7 @@ impl AppConfig {
 
     pub fn config_path() -> Result<PathBuf> {
         let home = dirs::home_dir().context("Could not determine home directory")?;
-        Ok(home.join(".config").join("bookrat").join("config.json"))
+        Ok(home.join(".config").join("baca").join("config.json"))
     }
 
     pub fn load_or_create() -> Result<Self> {
@@ -160,7 +159,6 @@ pub fn expand_tilde(path: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Parses `-d/--books-dir <DIR>`, a directory path, or a direct `.epub` file path.
 pub fn parse_launch_target(cfg: &AppConfig) -> Result<LaunchTarget> {
     let mut args = env::args().skip(1);
     let mut cli_dir: Option<PathBuf> = None;
@@ -170,16 +168,16 @@ pub fn parse_launch_target(cfg: &AppConfig) -> Result<LaunchTarget> {
         match arg.as_str() {
             "-h" | "--help" => {
                 println!(
-                    "bookrat - Terminal EPUB Reader\n\n\
+                    "baca - Terminal EPUB Reader\n\n\
                      USAGE:\n    \
-                     bookrat [OPTIONS] [PATH]\n\n\
+                     baca [OPTIONS] [PATH]\n\n\
                      ARGS:\n    \
                      [PATH]                   An .epub file to open directly, or a books directory\n\n\
                      OPTIONS:\n    \
                      -d, --books-dir <DIR>    Directory containing .epub files\n    \
                      -h, --help               Show this help message\n\n\
                      CONFIG:\n    \
-                     ~/.config/bookrat/config.json (default books_dir: ~/doc/books)"
+                     ~/.config/baca/config.json (default books_dir: ~/doc/books)"
                 );
                 std::process::exit(0);
             }
@@ -224,7 +222,6 @@ pub fn parse_launch_target(cfg: &AppConfig) -> Result<LaunchTarget> {
     Ok(LaunchTarget::Directory(cfg.books_dir.clone()))
 }
 
-/// Scans `dir` for `.epub` files and returns sorted, canonicalized paths.
 pub fn scan_epubs(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {

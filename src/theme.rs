@@ -1,7 +1,6 @@
 use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
 
-/// A 16-color Base16 palette using hex strings (e.g., "0B0F14" or "#0B0F14").
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Base16Palette {
     pub base00: String, // Main background
@@ -22,7 +21,6 @@ pub struct Base16Palette {
     pub base0f: String, // Deprecated / extra
 }
 
-/// Resolved Ratatui colors ready for fast rendering without per-frame hex parsing.
 #[derive(Debug, Clone, Copy)]
 pub struct ThemeColors {
     pub bg: Color,           // base00

@@ -31,11 +31,8 @@ pub struct LayoutPrefs {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchMatch {
-    /// Index into `BookReader::styled_lines` (logical paragraph line)
     pub line_idx: usize,
-    /// Character offset within that logical line
     pub char_start: usize,
-    /// Character length of the match
     pub char_len: usize,
 }
 
@@ -59,7 +56,6 @@ pub struct BookReader {
     regex: RegexPatterns,
     pub debug_mode: bool,
 
-    // In-chapter search state
     pub search_query: String,
     pub search_case_sensitive: bool,
     pub search_matches: Vec<SearchMatch>,
@@ -200,7 +196,6 @@ impl BookReader {
         }
     }
 
-    /// Computes inner text column width from available inner box width, user margin, and font_scale.
     pub fn effective_text_width(&self, inner_width: u16, margin: u16) -> u16 {
         let after_margin = inner_width.saturating_sub(margin.saturating_mul(2)) as i32;
         if after_margin <= 20 {
@@ -262,13 +257,10 @@ impl BookReader {
             ))];
         }
 
-        // Re-run active search against the newly rendered chapter/lines
         if !self.search_query.is_empty() {
             self.recompute_search(colors, prefs, false);
         }
     }
-
-    // --- In-Chapter Search API ---
 
     pub fn set_search_query(
         &mut self,
@@ -337,7 +329,6 @@ impl BookReader {
         self.search_matches.clear();
         self.current_match_idx = None;
 
-        // Rebuild clean base lines first so old highlights are stripped
         self.rebuild_base_lines(colors, prefs);
 
         if self.search_query.is_empty() {
@@ -374,7 +365,6 @@ impl BookReader {
                     byte_offset = abs_byte + needle.len().max(1);
                 }
             } else {
-                // Character-by-character case-insensitive scan (safe for Unicode)
                 let haystack_chars: Vec<char> = plain.chars().collect();
                 let needle_chars: Vec<char> = needle.chars().collect();
                 if haystack_chars.len() >= needle_chars.len() {
@@ -440,16 +430,9 @@ impl BookReader {
         }
 
         let active_idx = self.current_match_idx;
-        let passive_style = Style::default()
-            .bg(colors.search_bg) // Base16 base0A (#EDB443)
-            .fg(colors.bg)
-            .bold();
-        let active_style = Style::default()
-            .bg(colors.accent_warm) // Base16 base09 (#E47D43) for focused match
-            .fg(colors.bg)
-            .bold();
+        let passive_style = Style::default().bg(colors.search_bg).fg(colors.bg).bold();
+        let active_style = Style::default().bg(colors.accent_warm).fg(colors.bg).bold();
 
-        // Group match ranges per line_idx
         let mut idx = 0;
         while idx < self.search_matches.len() {
             let line_idx = self.search_matches[idx].line_idx;
@@ -482,7 +465,6 @@ impl BookReader {
         let width = self.last_known_width.max(40);
         let height = self.last_known_height.max(10);
 
-        // Estimate visual row of `m.line_idx` after wrapping
         let mut visual_row = 0usize;
         for line in self.styled_lines.iter().take(m.line_idx) {
             let chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
@@ -494,14 +476,12 @@ impl BookReader {
             visual_row += wrapped_rows * if prefs.line_spacing { 2 } else { 1 };
         }
 
-        // Center match vertically in the viewport
         self.scroll_offset = visual_row.saturating_sub(height / 3);
         if self.current_file.is_some() {
             self.save_bookmark(bookmarks);
         }
     }
 
-    /// Returns cached, word-wrapped (and optionally justified / double-spaced) lines for rendering.
     pub fn render_lines(&mut self, text_width: u16, prefs: LayoutPrefs) -> &[Line<'static>] {
         if self.debug_mode || text_width == 0 || (!prefs.line_spacing && !prefs.justified) {
             return &self.styled_lines;
@@ -797,7 +777,6 @@ impl BookReader {
     }
 }
 
-/// Splits existing styled spans across `[start, end)` character intervals to apply search highlight styles.
 fn highlight_line_ranges(line: &Line<'static>, ranges: &[(usize, usize, Style)]) -> Line<'static> {
     let mut new_spans: Vec<Span<'static>> = Vec::new();
     let mut char_pos = 0usize;

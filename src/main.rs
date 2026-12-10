@@ -27,7 +27,6 @@ use crate::config::{parse_launch_target, scan_epubs, AppConfig, LaunchTarget};
 use crate::reader::{BookReader, LayoutPrefs};
 use crate::theme::ThemeColors;
 
-/// RAII wrapper so Termux never gets stuck in raw mode on panic or early return.
 struct TerminalGuard {
     terminal: Terminal<CrosstermBackend<Stdout>>,
 }
@@ -187,7 +186,7 @@ fn main() -> Result<()> {
     let log_path = Bookmarks::default_path()?
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join("bookrat.log");
+        .join("baca.log");
 
     let _ = WriteLogger::init(
         LevelFilter::Info,
@@ -219,7 +218,6 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
 
                 let prefs = app.layout_prefs();
 
-                // Live interactive search prompt handling
                 if app.mode == Mode::SearchInput {
                     match key.code {
                         KeyCode::Esc => {
