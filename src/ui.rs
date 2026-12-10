@@ -51,7 +51,7 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let help_text = match app.mode {
         Mode::FileList => "↑/↓: Move | Enter: Open | t: Theme | r: Refresh | q: Quit",
         Mode::Content => {
-            "↑/↓: Scroll | ←/→: Chap | +/-: Size | p/s: Space | [/]: Margin | t: Theme | b: Books"
+            "↑/↓: Scroll | ←/→: Chap | +/-: Sz | j/a: Justify | p/s: Space | [/]: Margin | t: Theme"
         }
     };
 
@@ -96,6 +96,9 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         let mut badges = Vec::new();
         if app.reader.font_scale != 0 {
             badges.push(format!("Sz:{:+}", app.reader.font_scale));
+        }
+        if prefs.justified {
+            badges.push("Justify".to_string());
         }
         if prefs.paragraph_spacing > 0 {
             badges.push(format!("P:+{}", prefs.paragraph_spacing));
@@ -150,13 +153,16 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         inner_area
     };
 
-    let lines = app.reader.render_lines(text_area.width, prefs.line_spacing);
-    let paragraph = if prefs.line_spacing {
-        Paragraph::new(lines).scroll((app.reader.scroll_offset.min(u16::MAX as usize) as u16, 0))
+    let pre_wrapped = !app.reader.debug_mode && (prefs.line_spacing || prefs.justified);
+    let scroll_y = app.reader.scroll_offset.min(u16::MAX as usize) as u16;
+    let lines = app.reader.render_lines(text_area.width, prefs).to_vec();
+
+    let paragraph = if pre_wrapped {
+        Paragraph::new(lines).scroll((scroll_y, 0))
     } else {
         Paragraph::new(lines)
             .wrap(Wrap { trim: false })
-            .scroll((app.reader.scroll_offset.min(u16::MAX as usize) as u16, 0))
+            .scroll((scroll_y, 0))
     };
 
     f.render_widget(paragraph, text_area);

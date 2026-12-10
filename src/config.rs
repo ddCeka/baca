@@ -36,6 +36,8 @@ pub struct AppConfig {
     pub margin: u16,
     #[serde(default)]
     pub line_spacing: bool,
+    #[serde(default)]
+    pub justified: bool,
 }
 
 impl AppConfig {
@@ -70,6 +72,7 @@ impl AppConfig {
                 paragraph_spacing: default_paragraph_spacing(),
                 margin: default_margin(),
                 line_spacing: false,
+                justified: false,
             };
             cfg.save()?;
             Ok(cfg)
@@ -119,6 +122,12 @@ impl AppConfig {
         self.line_spacing = !self.line_spacing;
         self.persist();
         self.line_spacing
+    }
+
+    pub fn toggle_justified(&mut self) -> bool {
+        self.justified = !self.justified;
+        self.persist();
+        self.justified
     }
 
     pub fn adjust_margin(&mut self, delta: i16) -> u16 {

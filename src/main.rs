@@ -135,6 +135,7 @@ impl App {
             paragraph_spacing: self.config.paragraph_spacing,
             margin: self.config.margin,
             line_spacing: self.config.line_spacing,
+            justified: self.config.justified,
         }
     }
 
@@ -161,6 +162,12 @@ impl App {
 
     fn toggle_line_spacing(&mut self) {
         self.config.toggle_line_spacing();
+        let prefs = self.layout_prefs();
+        self.reader.update_content(self.colors, prefs);
+    }
+
+    fn toggle_justified(&mut self) {
+        self.config.toggle_justified();
         let prefs = self.layout_prefs();
         self.reader.update_content(self.colors, prefs);
     }
@@ -275,6 +282,11 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                         if app.mode == Mode::Content {
                             app.reader
                                 .reset_font_scale(&mut app.bookmarks, app.colors, prefs);
+                        }
+                    }
+                    KeyCode::Char('a') => {
+                        if app.mode == Mode::Content {
+                            app.toggle_justified();
                         }
                     }
                     KeyCode::Char('p') => {

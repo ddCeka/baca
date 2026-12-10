@@ -21,11 +21,12 @@ use crate::theme::ThemeColors;
 pub const MIN_FONT_SCALE: i8 = -3;
 pub const MAX_FONT_SCALE: i8 = 6;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayoutPrefs {
     pub paragraph_spacing: u8,
     pub margin: u16,
     pub line_spacing: bool,
+    pub justified: bool,
 }
 
 pub struct BookReader {
@@ -33,6 +34,9 @@ pub struct BookReader {
     pub current_file: Option<String>,
     current_content: Option<String>,
     pub styled_lines: Vec<Line<'static>>,
+    cached_render_lines: Vec<Line<'static>>,
+    cached_render_width: u16,
+    cached_render_prefs: Option<LayoutPrefs>,
     cached_wrap_width: u16,
     cached_wrapped_lines: usize,
     cached_line_spacing: bool,
@@ -49,14 +53,18 @@ pub struct BookReader {
 impl BookReader {
     pub fn new(colors: ThemeColors) -> Result<Self> {
         let regex = RegexPatterns::new().context("Failed to compile regex patterns")?;
+        let initial_lines = vec![Line::from(Span::styled(
+            "Select a book and press Enter to read",
+            Style::default().fg(colors.muted),
+        ))];
         Ok(Self {
             current_epub: None,
             current_file: None,
             current_content: None,
-            styled_lines: vec![Line::from(Span::styled(
-                "Select a book and press Enter to read",
-                Style::default().fg(colors.muted),
-            ))],
+            styled_lines: initial_lines.clone(),
+            cached_render_lines: initial_lines,
+            cached_render_width: 0,
+            cached_render_prefs: None,
             cached_wrap_width: 0,
             cached_wrapped_lines: 0,
             cached_line_spacing: false,
@@ -73,6 +81,12 @@ impl BookReader {
 
     pub fn is_loaded(&self) -> bool {
         self.current_epub.is_some()
+    }
+
+    fn invalidate_caches(&mut self) {
+        self.cached_wrap_width = 0;
+        self.cached_render_width = 0;
+        self.cached_render_prefs = None;
     }
 
     pub fn load_epub(
@@ -142,7 +156,7 @@ impl BookReader {
         let new_scale = (self.font_scale + delta).clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
         if new_scale != self.font_scale {
             self.font_scale = new_scale;
-            self.cached_wrap_width = 0;
+            self.invalidate_caches();
             self.update_content(colors, prefs);
             self.save_bookmark(bookmarks);
         }
@@ -156,7 +170,7 @@ impl BookReader {
     ) {
         if self.font_scale != 0 {
             self.font_scale = 0;
-            self.cached_wrap_width = 0;
+            self.invalidate_caches();
             self.update_content(colors, prefs);
             self.save_bookmark(bookmarks);
         }
@@ -178,7 +192,7 @@ impl BookReader {
     }
 
     pub fn update_content(&mut self, colors: ThemeColors, prefs: LayoutPrefs) {
-        self.cached_wrap_width = 0;
+        self.invalidate_caches();
 
         if let Some(doc) = &mut self.current_epub {
             if let Some((content, _mime)) = doc.get_current_str() {
@@ -225,18 +239,33 @@ impl BookReader {
         }
     }
 
-    /// Returns styled lines ready for `Paragraph`, pre-wrapped when `line_spacing` (double spacing) is enabled.
-    pub fn render_lines(&self, text_width: u16, line_spacing: bool) -> Vec<Line<'static>> {
-        if !line_spacing || self.debug_mode || text_width == 0 {
-            return self.styled_lines.clone();
+    /// Returns cached, word-wrapped (and optionally justified / double-spaced) lines for rendering.
+    pub fn render_lines(&mut self, text_width: u16, prefs: LayoutPrefs) -> &[Line<'static>] {
+        if self.debug_mode || text_width == 0 || (!prefs.line_spacing && !prefs.justified) {
+            return &self.styled_lines;
         }
-        let wrapped = wrap_styled_lines(&self.styled_lines, text_width as usize);
-        let mut spaced = Vec::with_capacity(wrapped.len() * 2);
-        for line in wrapped {
-            spaced.push(line);
-            spaced.push(Line::from(""));
+
+        if self.cached_render_width == text_width && self.cached_render_prefs == Some(prefs) {
+            return &self.cached_render_lines;
         }
-        spaced
+
+        let wrapped =
+            wrap_and_align_lines(&self.styled_lines, text_width as usize, prefs.justified);
+
+        if prefs.line_spacing {
+            let mut spaced = Vec::with_capacity(wrapped.len() * 2);
+            for line in wrapped {
+                spaced.push(line);
+                spaced.push(Line::from(""));
+            }
+            self.cached_render_lines = spaced;
+        } else {
+            self.cached_render_lines = wrapped;
+        }
+
+        self.cached_render_width = text_width;
+        self.cached_render_prefs = Some(prefs);
+        &self.cached_render_lines
     }
 
     pub fn next_chapter(
@@ -304,6 +333,16 @@ impl BookReader {
         visible_height: usize,
         prefs: LayoutPrefs,
     ) -> u32 {
+        if (prefs.justified || prefs.line_spacing) && !self.debug_mode && text_width > 0 {
+            let total = self.render_lines(text_width, prefs).len();
+            let max_scroll = total.saturating_sub(visible_height);
+            return if max_scroll > 0 {
+                ((self.scroll_offset as f32 / max_scroll as f32) * 100.0).min(100.0) as u32
+            } else {
+                100
+            };
+        }
+
         if text_width > 0
             && (self.cached_wrap_width != text_width
                 || self.cached_line_spacing != prefs.line_spacing)
@@ -493,40 +532,172 @@ impl BookReader {
     }
 }
 
-/// Word-wraps styled `Line`s to `max_width` characters while preserving per-span styles.
-fn wrap_styled_lines(lines: &[Line<'static>], max_width: usize) -> Vec<Line<'static>> {
-    let mut result = Vec::new();
+#[derive(Clone)]
+struct StyledWord {
+    text: String,
+    style: Style,
+}
+
+/// Word-wraps each paragraph at word boundaries while preserving per-span styles,
+/// and optionally justifies all non-final wrapped lines of each paragraph to `max_width`.
+fn wrap_and_align_lines(
+    lines: &[Line<'static>],
+    max_width: usize,
+    justified: bool,
+) -> Vec<Line<'static>> {
+    if max_width == 0 {
+        return lines.to_vec();
+    }
+
+    let mut output = Vec::new();
+
     for line in lines {
         if line.spans.is_empty() {
-            result.push(Line::from(""));
+            output.push(Line::from(""));
             continue;
         }
-        let mut current_spans: Vec<Span<'static>> = Vec::new();
-        let mut current_len = 0usize;
+
+        // Preserve leading indentation (e.g., 4-space paragraph indent)
+        let mut leading_spaces = 0usize;
+        let mut leading_style = line.spans[0].style;
+        let mut found_non_space = false;
 
         for span in &line.spans {
-            let style = span.style;
-            let mut buf = String::new();
-
             for ch in span.content.chars() {
-                if current_len >= max_width {
-                    if !buf.is_empty() {
-                        current_spans.push(Span::styled(std::mem::take(&mut buf), style));
-                    }
-                    result.push(Line::from(std::mem::take(&mut current_spans)));
-                    current_len = 0;
-                    if ch == ' ' {
-                        continue;
-                    }
+                if ch == ' ' {
+                    leading_spaces += 1;
+                    leading_style = span.style;
+                } else {
+                    found_non_space = true;
+                    break;
                 }
-                buf.push(ch);
-                current_len += 1;
             }
-            if !buf.is_empty() {
-                current_spans.push(Span::styled(buf, style));
+            if found_non_space {
+                break;
             }
         }
-        result.push(Line::from(current_spans));
+
+        if !found_non_space {
+            output.push(Line::from(""));
+            continue;
+        }
+
+        // Tokenize paragraph into styled words
+        let mut words: Vec<StyledWord> = Vec::new();
+        for span in &line.spans {
+            let style = span.style;
+            let mut word_buf = String::new();
+            for ch in span.content.chars() {
+                if ch.is_whitespace() {
+                    if !word_buf.is_empty() {
+                        words.push(StyledWord {
+                            text: std::mem::take(&mut word_buf),
+                            style,
+                        });
+                    }
+                } else {
+                    word_buf.push(ch);
+                }
+            }
+            if !word_buf.is_empty() {
+                words.push(StyledWord {
+                    text: word_buf,
+                    style,
+                });
+            }
+        }
+
+        if words.is_empty() {
+            output.push(Line::from(""));
+            continue;
+        }
+
+        // Greedy word-wrapping into visual rows
+        let mut wrapped_rows: Vec<(usize, Vec<StyledWord>)> = Vec::new();
+        let mut current_row: Vec<StyledWord> = Vec::new();
+        let mut current_indent = leading_spaces.min(max_width.saturating_sub(4));
+        let mut current_len = current_indent;
+
+        for word in words {
+            let w_len = word.text.chars().count();
+            if current_row.is_empty() {
+                current_row.push(word);
+                current_len += w_len;
+            } else if current_len + 1 + w_len <= max_width {
+                current_row.push(word);
+                current_len += 1 + w_len;
+            } else {
+                wrapped_rows.push((current_indent, std::mem::take(&mut current_row)));
+                current_indent = 0;
+                current_row.push(word);
+                current_len = w_len;
+            }
+        }
+        if !current_row.is_empty() {
+            wrapped_rows.push((current_indent, current_row));
+        }
+
+        let last_row_idx = wrapped_rows.len().saturating_sub(1);
+        for (row_idx, (indent, row_words)) in wrapped_rows.into_iter().enumerate() {
+            let is_last_line = row_idx == last_row_idx;
+            let gaps = row_words.len().saturating_sub(1);
+
+            let words_char_len: usize = row_words.iter().map(|w| w.text.chars().count()).sum();
+            let base_used = indent + words_char_len + gaps;
+            let extra_spaces = if justified && !is_last_line && gaps > 0 && max_width > base_used {
+                max_width - base_used
+            } else {
+                0
+            };
+
+            let even_extra = if gaps > 0 { extra_spaces / gaps } else { 0 };
+            let remainder = if gaps > 0 { extra_spaces % gaps } else { 0 };
+
+            let mut spans: Vec<Span<'static>> = Vec::new();
+            if indent > 0 {
+                spans.push(Span::styled(" ".repeat(indent), leading_style));
+            }
+
+            for (w_idx, word) in row_words.into_iter().enumerate() {
+                if w_idx > 0 {
+                    let gap_idx = w_idx - 1;
+                    let spaces = 1 + even_extra + usize::from(gap_idx < remainder);
+                    spans.push(Span::styled(" ".repeat(spaces), word.style));
+                }
+                spans.push(Span::styled(word.text, word.style));
+            }
+
+            output.push(Line::from(spans));
+        }
     }
-    result
+
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_justified_alignment_fills_width_and_leaves_last_line_ragged() {
+        let input = vec![Line::from(
+            "    This is a sample paragraph that should wrap cleanly across multiple lines.",
+        )];
+        let wrapped = wrap_and_align_lines(&input, 30, true);
+        assert!(wrapped.len() >= 3);
+
+        for line in &wrapped[..wrapped.len() - 1] {
+            let width: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+            assert_eq!(width, 30, "Non-final justified line must match max_width");
+        }
+
+        let last_width: usize = wrapped
+            .last()
+            .unwrap()
+            .spans
+            .iter()
+            .map(|s| s.content.chars().count())
+            .sum();
+        assert!(last_width <= 30);
+    }
 }

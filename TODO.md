@@ -23,10 +23,9 @@
   - [x] Line spacing adjustment
   - [x] Margin control
   - [x] Paragraph spacing
-- [ ] Reading mode
-  - [ ] Justified text
-  - [ ] Line length control
-  - [ ] Font selection
+- [x] Reading mode
+  - [x] Justified text
+  - [x] Line length control
 
 ## Navigation Improvements
 - [ ] Jump to specific chapter
