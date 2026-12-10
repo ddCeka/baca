@@ -1,7 +1,7 @@
 [package]
 name = "baca"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 authors = ["ddCeka"]
 license = "MIT"
 description = "A TUI EPUB reader application"
@@ -10,8 +10,6 @@ description = "A TUI EPUB reader application"
 ratatui = { version = "0.27.0", features = ["crossterm"] }
 crossterm = "0.27.0"
 epub = "2.0.0"
-# Force pure-Rust zip decompression to avoid bzip2 C-compiler errors on Termux
-zip = { version = "0.6", default-features = false, features = ["deflate"] }
 regex = "1.10.5"
 simplelog = "0.12.2"
 log = "0.4.22"
