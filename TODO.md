@@ -6,10 +6,11 @@
   - [x] Highlight search results
   - [x] Navigate between results (n/N)
   - [x] Case-sensitive/insensitive option
-- [ ] Search across all chapters
-  - [ ] Global search command
-  - [ ] Show results with chapter numbers
-  - [ ] Jump to specific result
+- [x] Search across all chapters
+  - [x] Global search command
+  - [x] Show results with chapter numbers
+  - [x] Jump to specific result
+  - [x] floating pop up fzf style
 
 ## Reading Preferences
 - [x] Font size adjustment

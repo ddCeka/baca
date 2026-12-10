@@ -55,6 +55,7 @@ pub enum Mode {
     FileList,
     Content,
     SearchInput,
+    GlobalSearch,
 }
 
 pub struct App {
@@ -239,6 +240,57 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     continue;
                 }
 
+                if app.mode == Mode::GlobalSearch {
+                    match key.code {
+                        KeyCode::Esc => {
+                            app.mode = Mode::Content;
+                        }
+                        KeyCode::Enter => {
+                            if app.reader.jump_to_selected_global_match(
+                                &mut app.bookmarks,
+                                app.colors,
+                                prefs,
+                            ) {
+                                app.bookmarks.flush();
+                                app.mode = Mode::Content;
+                            }
+                        }
+                        KeyCode::Down => {
+                            app.reader.global_search_next();
+                        }
+                        KeyCode::Up => {
+                            app.reader.global_search_prev();
+                        }
+                        KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                            app.reader.global_search_next();
+                        }
+                        KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                            app.reader.global_search_prev();
+                        }
+                        KeyCode::Char('c')
+                            if key.modifiers.contains(KeyModifiers::CONTROL)
+                                || key.modifiers.contains(KeyModifiers::ALT) =>
+                        {
+                            app.reader.toggle_global_search_case();
+                        }
+                        KeyCode::Backspace => {
+                            let mut q = app.reader.global_search_query.clone();
+                            q.pop();
+                            app.reader.set_global_search_query(q);
+                        }
+                        KeyCode::Char(c)
+                            if !key.modifiers.contains(KeyModifiers::CONTROL)
+                                && !key.modifiers.contains(KeyModifiers::ALT) =>
+                        {
+                            let mut q = app.reader.global_search_query.clone();
+                            q.push(c);
+                            app.reader.set_global_search_query(q);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
                 match key.code {
                     KeyCode::Char('q') => {
                         app.bookmarks.flush();
@@ -248,6 +300,12 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     KeyCode::Char('/') => {
                         if app.mode == Mode::Content && app.reader.is_loaded() {
                             app.mode = Mode::SearchInput;
+                        }
+                    }
+                    KeyCode::Char('?') => {
+                        if app.mode == Mode::Content && app.reader.is_loaded() {
+                            app.reader.open_global_search();
+                            app.mode = Mode::GlobalSearch;
                         }
                     }
                     KeyCode::Char('n') => {

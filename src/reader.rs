@@ -11,6 +11,7 @@ use log::{debug, error, info};
 use ratatui::{
     style::{Style, Stylize},
     text::{Line, Span},
+    widgets::ListState,
 };
 use regex::RegexBuilder;
 
@@ -39,6 +40,15 @@ pub struct SearchMatch {
     pub char_len: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlobalSearchMatch {
+    pub chapter: usize,
+    pub match_idx_in_chapter: usize,
+    pub prefix: String,
+    pub matched_text: String,
+    pub suffix: String,
+}
+
 pub struct BookReader {
     current_epub: Option<EpubDoc<BufReader<File>>>,
     pub current_file: Option<String>,
@@ -62,6 +72,12 @@ pub struct BookReader {
     pub search_case_sensitive: bool,
     pub search_matches: Vec<SearchMatch>,
     pub current_match_idx: Option<usize>,
+
+    chapter_text_cache: Vec<Option<String>>,
+    pub global_search_query: String,
+    pub global_search_matches: Vec<GlobalSearchMatch>,
+    pub global_search_state: ListState,
+
     last_known_width: u16,
     last_known_height: usize,
 }
@@ -95,6 +111,10 @@ impl BookReader {
             search_case_sensitive: false,
             search_matches: Vec::new(),
             current_match_idx: None,
+            chapter_text_cache: Vec::new(),
+            global_search_query: String::new(),
+            global_search_matches: Vec::new(),
+            global_search_state: ListState::default(),
             last_known_width: 0,
             last_known_height: 0,
         })
@@ -124,19 +144,14 @@ impl BookReader {
         match EpubDoc::new(&canonical) {
             Ok(mut doc) => {
                 self.total_chapters = doc.get_num_pages();
+                self.chapter_text_cache = vec![None; self.total_chapters];
+                self.global_search_query.clear();
+                self.global_search_matches.clear();
+                self.global_search_state.select(None);
 
                 if let Some(bookmark) = bookmarks.get_bookmark(&path_str).cloned() {
                     self.font_scale = bookmark.font_scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
-                    doc.set_current_page(0);
-                    let mut reached = true;
-                    for _ in 0..bookmark.chapter {
-                        if !doc.go_next() {
-                            reached = false;
-                            break;
-                        }
-                    }
-
-                    if reached && doc.get_current_page() == bookmark.chapter {
+                    if Self::seek_doc_chapter(&mut doc, bookmark.chapter) {
                         self.current_chapter = bookmark.chapter;
                         self.scroll_offset = bookmark.scroll_offset;
                     } else {
@@ -165,6 +180,16 @@ impl BookReader {
                 false
             }
         }
+    }
+
+    fn seek_doc_chapter(doc: &mut EpubDoc<BufReader<File>>, target_chapter: usize) -> bool {
+        doc.set_current_page(0);
+        for _ in 0..target_chapter {
+            if !doc.go_next() {
+                return false;
+            }
+        }
+        doc.get_current_page() == target_chapter
     }
 
     pub fn adjust_font_scale(
@@ -229,6 +254,12 @@ impl BookReader {
                     self.current_content = Some(content);
                 } else {
                     let text = Self::process_html_content(&content, &self.regex);
+                    if self.current_chapter < self.chapter_text_cache.len()
+                        && self.chapter_text_cache[self.current_chapter].is_none()
+                    {
+                        self.chapter_text_cache[self.current_chapter] =
+                            Some(Self::strip_sentinels(&text));
+                    }
                     if text.is_empty() {
                         let msg = "No content available in this chapter.".to_string();
                         self.styled_lines = vec![Line::from(Span::styled(
@@ -261,6 +292,191 @@ impl BookReader {
         if !self.search_query.is_empty() {
             self.recompute_search(colors, prefs, false, None);
         }
+    }
+
+    pub fn open_global_search(&mut self) {
+        if !self.is_loaded() {
+            return;
+        }
+        if !self.search_query.is_empty() && self.global_search_query.is_empty() {
+            self.global_search_query = self.search_query.clone();
+        }
+        if !self.global_search_query.is_empty() {
+            self.recompute_global_search();
+        }
+    }
+
+    pub fn set_global_search_query(&mut self, query: String) {
+        self.global_search_query = query;
+        self.recompute_global_search();
+    }
+
+    pub fn toggle_global_search_case(&mut self) {
+        self.search_case_sensitive = !self.search_case_sensitive;
+        if !self.global_search_query.is_empty() {
+            self.recompute_global_search();
+        }
+    }
+
+    pub fn global_search_next(&mut self) {
+        let len = self.global_search_matches.len();
+        if len == 0 {
+            return;
+        }
+        let next = match self.global_search_state.selected() {
+            Some(i) => (i + 1) % len,
+            None => 0,
+        };
+        self.global_search_state.select(Some(next));
+    }
+
+    pub fn global_search_prev(&mut self) {
+        let len = self.global_search_matches.len();
+        if len == 0 {
+            return;
+        }
+        let prev = match self.global_search_state.selected() {
+            Some(0) | None => len - 1,
+            Some(i) => i - 1,
+        };
+        self.global_search_state.select(Some(prev));
+    }
+
+    pub fn jump_to_selected_global_match(
+        &mut self,
+        bookmarks: &mut Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) -> bool {
+        let Some(selected_idx) = self.global_search_state.selected() else {
+            return false;
+        };
+        let Some(target) = self.global_search_matches.get(selected_idx).cloned() else {
+            return false;
+        };
+
+        if target.chapter != self.current_chapter {
+            let Some(doc) = &mut self.current_epub else {
+                return false;
+            };
+            if !Self::seek_doc_chapter(doc, target.chapter) {
+                return false;
+            }
+            self.current_chapter = target.chapter;
+            self.scroll_offset = 0;
+        }
+
+        if self.debug_mode {
+            self.debug_mode = false;
+        }
+
+        self.search_query = self.global_search_query.clone();
+        self.update_content(colors, prefs);
+
+        if !self.search_matches.is_empty() {
+            let idx = target
+                .match_idx_in_chapter
+                .min(self.search_matches.len() - 1);
+            self.current_match_idx = Some(idx);
+            self.apply_search_highlights(colors, prefs);
+            self.scroll_to_current_match(Some(bookmarks), prefs);
+        } else {
+            self.save_bookmark(bookmarks);
+        }
+
+        true
+    }
+
+    fn ensure_all_chapters_cached(&mut self) {
+        if self.chapter_text_cache.len() != self.total_chapters {
+            self.chapter_text_cache = vec![None; self.total_chapters];
+        }
+        if self.chapter_text_cache.iter().all(|c| c.is_some()) {
+            return;
+        }
+
+        let Some(doc) = &mut self.current_epub else {
+            return;
+        };
+
+        let saved_chapter = self.current_chapter;
+        doc.set_current_page(0);
+
+        for idx in 0..self.total_chapters {
+            if idx > 0 && !doc.go_next() {
+                break;
+            }
+            if self.chapter_text_cache[idx].is_none() {
+                let plain = if let Some((raw_html, _)) = doc.get_current_str() {
+                    let processed = Self::process_html_content(&raw_html, &self.regex);
+                    Self::strip_sentinels(&processed)
+                } else {
+                    String::new()
+                };
+                self.chapter_text_cache[idx] = Some(plain);
+            }
+        }
+
+        let _ = Self::seek_doc_chapter(doc, saved_chapter);
+    }
+
+    fn recompute_global_search(&mut self) {
+        self.global_search_matches.clear();
+        self.global_search_state.select(None);
+
+        if self.global_search_query.is_empty() {
+            return;
+        }
+
+        self.ensure_all_chapters_cached();
+
+        let Ok(matcher) = RegexBuilder::new(&regex::escape(&self.global_search_query))
+            .case_insensitive(!self.search_case_sensitive)
+            .build()
+        else {
+            return;
+        };
+
+        for (chapter_idx, maybe_text) in self.chapter_text_cache.iter().enumerate() {
+            let Some(text) = maybe_text else {
+                continue;
+            };
+            if text.is_empty() {
+                continue;
+            }
+
+            let mut chapter_match_idx = 0usize;
+            for line in text.lines() {
+                if line.is_empty() {
+                    continue;
+                }
+                for mat in matcher.find_iter(line) {
+                    let (prefix, matched_text, suffix) =
+                        build_match_snippet(line, mat.start(), mat.end(), 28, 36);
+                    self.global_search_matches.push(GlobalSearchMatch {
+                        chapter: chapter_idx,
+                        match_idx_in_chapter: chapter_match_idx,
+                        prefix,
+                        matched_text,
+                        suffix,
+                    });
+                    chapter_match_idx += 1;
+                }
+            }
+        }
+
+        if !self.global_search_matches.is_empty() {
+            let initial = self
+                .global_search_matches
+                .iter()
+                .position(|m| m.chapter >= self.current_chapter)
+                .unwrap_or(0);
+            self.global_search_state.select(Some(initial));
+        }
+    }
+
+    fn strip_sentinels(text: &str) -> String {
+        text.replace([ITALIC_SENTINEL, BOLD_SENTINEL], "")
     }
 
     pub fn set_search_query(
@@ -763,6 +979,50 @@ impl BookReader {
     }
 }
 
+fn build_match_snippet(
+    line: &str,
+    match_start: usize,
+    match_end: usize,
+    before_chars: usize,
+    after_chars: usize,
+) -> (String, String, String) {
+    let trimmed = line.trim_start();
+    let trim_offset = line.len() - trimmed.len();
+    let rel_start = match_start.saturating_sub(trim_offset);
+    let rel_end = match_end.saturating_sub(trim_offset).min(trimmed.len());
+
+    let before_str = &trimmed[..rel_start];
+    let matched_text = trimmed[rel_start..rel_end].to_string();
+    let after_str = &trimmed[rel_end..];
+
+    let before_count = before_str.chars().count();
+    let prefix = if before_count > before_chars {
+        let skip = before_count - before_chars;
+        let start_byte = before_str
+            .char_indices()
+            .nth(skip)
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        format!("…{}", &before_str[start_byte..])
+    } else {
+        before_str.to_string()
+    };
+
+    let after_count = after_str.chars().count();
+    let suffix = if after_count > after_chars {
+        let end_byte = after_str
+            .char_indices()
+            .nth(after_chars)
+            .map(|(i, _)| i)
+            .unwrap_or(after_str.len());
+        format!("{}…", &after_str[..end_byte])
+    } else {
+        after_str.to_string()
+    };
+
+    (prefix, matched_text, suffix)
+}
+
 fn highlight_line_ranges(line: &Line<'static>, ranges: &[(usize, usize, Style)]) -> Line<'static> {
     let mut new_spans: Vec<Span<'static>> = Vec::new();
     let mut char_pos = 0usize;
@@ -1040,5 +1300,34 @@ mod tests {
             reader.scroll_offset,
             expected_visual_row.saturating_sub(10 / 3)
         );
+    }
+
+    #[test]
+    fn test_global_search_across_cached_chapters_and_selection() {
+        let colors = Base16Palette::default_dark().resolve();
+        let mut reader = BookReader::new(colors).unwrap();
+        reader.total_chapters = 3;
+        reader.current_chapter = 1;
+        reader.chapter_text_cache = vec![
+            Some("Intro chapter without match".to_string()),
+            Some("First dragon appears in chapter two".to_string()),
+            Some("Another DRAGON and a second dragon here".to_string()),
+        ];
+
+        reader.set_global_search_query("dragon".to_string());
+        assert_eq!(reader.global_search_matches.len(), 3);
+        assert_eq!(reader.global_search_matches[0].chapter, 1);
+        assert_eq!(reader.global_search_matches[0].match_idx_in_chapter, 0);
+        assert_eq!(reader.global_search_matches[1].chapter, 2);
+        assert_eq!(reader.global_search_matches[1].match_idx_in_chapter, 0);
+        assert_eq!(reader.global_search_matches[2].chapter, 2);
+        assert_eq!(reader.global_search_matches[2].match_idx_in_chapter, 1);
+        assert_eq!(reader.global_search_state.selected(), Some(0));
+
+        reader.global_search_next();
+        assert_eq!(reader.global_search_state.selected(), Some(1));
+
+        reader.toggle_global_search_case();
+        assert_eq!(reader.global_search_matches.len(), 2);
     }
 }

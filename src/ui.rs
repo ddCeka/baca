@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
 };
 
 use crate::{App, Mode};
@@ -33,18 +33,180 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 None
             }
         }
-        Mode::Content | Mode::SearchInput => Some(chunks[0]),
+        Mode::Content | Mode::SearchInput | Mode::GlobalSearch => Some(chunks[0]),
     };
 
     if let Some(area) = content_area {
         render_reader(f, app, area);
     }
 
+    if app.mode == Mode::GlobalSearch {
+        render_global_search_modal(f, app, chunks[0]);
+    }
+
     render_status_bar(f, app, chunks[1]);
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
+    let vertical = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(area);
+
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(vertical[1])[1]
+}
+
+fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
+    let colors = app.colors;
+    let percent_x = if area.width < 70 { 94 } else { 78 };
+    let percent_y = if area.height < 20 { 85 } else { 72 };
+    let popup_area = centered_rect(percent_x, percent_y, area);
+
+    f.render_widget(Clear, popup_area);
+
+    let total_hits = app.reader.global_search_matches.len();
+    let title = if app.reader.global_search_query.is_empty() {
+        " Global Search (All Chapters) ".to_string()
+    } else if total_hits == 0 {
+        " Global Search (0 matches) ".to_string()
+    } else {
+        let cur = app
+            .reader
+            .global_search_state
+            .selected()
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        format!(" Global Search ({}/{}) ", cur, total_hits)
+    };
+
+    let outer_block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(colors.accent_cyan))
+        .title(Span::styled(
+            title,
+            Style::default().fg(colors.title).bold(),
+        ))
+        .style(Style::default().bg(colors.bg).fg(colors.fg));
+
+    let inner = outer_block.inner(popup_area);
+    f.render_widget(outer_block, popup_area);
+
+    let modal_chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Min(0)])
+        .split(inner);
+
+    let case_badge = if app.reader.search_case_sensitive {
+        "[Aa]"
+    } else {
+        "[aa]"
+    };
+
+    let input_line = Line::from(vec![
+        Span::styled(
+            " ? ",
+            Style::default().bg(colors.search_bg).fg(colors.bg).bold(),
+        ),
+        Span::styled(
+            format!(" {} ", case_badge),
+            Style::default()
+                .bg(colors.selection_bg)
+                .fg(colors.accent_cyan)
+                .bold(),
+        ),
+        Span::styled(
+            format!(" {}█", app.reader.global_search_query),
+            Style::default().fg(colors.fg_bright),
+        ),
+    ]);
+
+    let input_box = Paragraph::new(input_line).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(colors.muted))
+            .style(Style::default().bg(colors.status_bg)),
+    );
+    f.render_widget(input_box, modal_chunks[0]);
+
+    let items: Vec<ListItem> = if app.reader.global_search_query.is_empty() {
+        vec![ListItem::new(Span::styled(
+            "Type to search across all chapters in this book...",
+            Style::default().fg(colors.muted),
+        ))]
+    } else if app.reader.global_search_matches.is_empty() {
+        vec![ListItem::new(Span::styled(
+            "No matches found in any chapter.",
+            Style::default().fg(colors.muted),
+        ))]
+    } else {
+        app.reader
+            .global_search_matches
+            .iter()
+            .map(|m| {
+                let chap_label = format!("Part {} │ ", m.chapter + 1);
+                ListItem::new(Line::from(vec![
+                    Span::styled(chap_label, Style::default().fg(colors.accent_green).bold()),
+                    Span::styled(m.prefix.as_str(), Style::default().fg(colors.fg_dark)),
+                    Span::styled(
+                        m.matched_text.as_str(),
+                        Style::default().bg(colors.search_bg).fg(colors.bg).bold(),
+                    ),
+                    Span::styled(m.suffix.as_str(), Style::default().fg(colors.fg_dark)),
+                ]))
+            })
+            .collect()
+    };
+
+    let results_list = List::new(items)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(colors.muted))
+                .style(Style::default().bg(colors.bg)),
+        )
+        .highlight_style(
+            Style::default()
+                .bg(colors.selection_bg)
+                .fg(colors.fg_bright)
+                .bold(),
+        );
+
+    f.render_stateful_widget(
+        results_list,
+        modal_chunks[1],
+        &mut app.reader.global_search_state,
+    );
 }
 
 fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let colors = app.colors;
+
+    if app.mode == Mode::GlobalSearch {
+        let bar = Line::from(vec![
+            Span::styled(
+                " ? GLOBAL ",
+                Style::default().bg(colors.accent_cyan).fg(colors.bg).bold(),
+            ),
+            Span::styled(
+                "  [↑/↓: Select | Enter: Jump | Ctrl+C/Alt+C: Case | Esc: Close]",
+                Style::default().bg(colors.status_bg).fg(colors.muted),
+            ),
+        ]);
+        let status = Paragraph::new(bar).style(Style::default().bg(colors.status_bg));
+        f.render_widget(status, area);
+        return;
+    }
 
     if app.mode == Mode::SearchInput {
         let case_badge = if app.reader.search_case_sensitive {
@@ -113,12 +275,12 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         Mode::FileList => "↑/↓: Move | Enter: Open | t: Theme | r: Refresh | q: Quit",
         Mode::Content => {
             if !app.reader.search_query.is_empty() {
-                "n/N: Next/Prev | /: Search | c: Case | Esc: Clear | ↑/↓: Scroll | b: Books"
+                "n/N: Next/Prev | /: Search | ?: All | c: Case | Esc: Clear | b: Books"
             } else {
-                "/: Search | ↑/↓: Scroll | ←/→: Chap | +/-: Sz | a: Justify | t: Theme | b: Books"
+                "/: Search | ?: All | ↑/↓: Scroll | ←/→: Chap | +/-: Sz | t: Theme | b: Books"
             }
         }
-        Mode::SearchInput => "",
+        Mode::SearchInput | Mode::GlobalSearch => "",
     };
 
     let mut spans = vec![Span::styled(
