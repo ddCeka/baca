@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 
 use crate::{App, Mode};
@@ -139,19 +139,39 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
     );
     f.render_widget(input_box, modal_chunks[0]);
 
+    let results_block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(colors.muted))
+        .style(Style::default().bg(colors.bg));
+    let visible_rows = results_block.inner(modal_chunks[1]).height as usize;
+
+    let mut view_state = ListState::default();
     let items: Vec<ListItem> = if app.reader.global_search_query.is_empty() {
         vec![ListItem::new(Span::styled(
             "Type to search across all chapters in this book...",
             Style::default().fg(colors.muted),
         ))]
-    } else if app.reader.global_search_matches.is_empty() {
+    } else if total_hits == 0 {
         vec![ListItem::new(Span::styled(
             "No matches found in any chapter.",
             Style::default().fg(colors.muted),
         ))]
     } else {
-        app.reader
-            .global_search_matches
+        let selected = app
+            .reader
+            .global_search_state
+            .selected()
+            .unwrap_or(0)
+            .min(total_hits - 1);
+        let window_size = visible_rows.max(1);
+        let half = window_size / 2;
+        let start = selected
+            .saturating_sub(half)
+            .min(total_hits.saturating_sub(window_size));
+        let end = (start + window_size).min(total_hits);
+        view_state.select(Some(selected - start));
+
+        app.reader.global_search_matches[start..end]
             .iter()
             .map(|m| {
                 let chap_label = format!("Part {} │ ", m.chapter + 1);
@@ -168,25 +188,14 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
             .collect()
     };
 
-    let results_list = List::new(items)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(colors.muted))
-                .style(Style::default().bg(colors.bg)),
-        )
-        .highlight_style(
-            Style::default()
-                .bg(colors.selection_bg)
-                .fg(colors.fg_bright)
-                .bold(),
-        );
-
-    f.render_stateful_widget(
-        results_list,
-        modal_chunks[1],
-        &mut app.reader.global_search_state,
+    let results_list = List::new(items).block(results_block).highlight_style(
+        Style::default()
+            .bg(colors.selection_bg)
+            .fg(colors.fg_bright)
+            .bold(),
     );
+
+    f.render_stateful_widget(results_list, modal_chunks[1], &mut view_state);
 }
 
 fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
@@ -271,11 +280,24 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         String::new()
     };
 
+    let narrow = area.width < 65;
     let help_text = match app.mode {
-        Mode::FileList => "↑/↓: Move | Enter: Open | t: Theme | r: Refresh | q: Quit",
+        Mode::FileList => {
+            if narrow {
+                "↑↓:Move Enter:Open t:Theme q:Quit"
+            } else {
+                "↑/↓: Move | Enter: Open | t: Theme | r: Refresh | q: Quit"
+            }
+        }
         Mode::Content => {
             if !app.reader.search_query.is_empty() {
-                "n/N: Next/Prev | /: Search | ?: All | c: Case | Esc: Clear | b: Books"
+                if narrow {
+                    "n/N:Hit /:Find ?:All Esc:Clr b:List"
+                } else {
+                    "n/N: Next/Prev | /: Search | ?: All | c: Case | Esc: Clear | b: Books"
+                }
+            } else if narrow {
+                "/:Find ?:All ↑↓:Scrl ←→:Ch b:List"
             } else {
                 "/: Search | ?: All | ↑/↓: Scroll | ←/→: Chap | +/-: Sz | t: Theme | b: Books"
             }
