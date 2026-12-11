@@ -1,4 +1,4 @@
-# BookRat TODO List
+# Baca TODO List
 
 ## Search Functionality
 - [x] Search within current chapter
@@ -78,15 +78,15 @@
 - [ ] Help system
   - [ ] Keyboard shortcuts help
   - [ ] Command reference
+  - [ ] Generate command reference
   - [ ] Quick tips
 - [ ] Input methods
   - [ ] Mouse support
   - [ ] Touch support
   - [ ] Keyboard shortcuts
-- [ ] Window handling
+- [ ] View handling
   - [ ] Resize support
   - [ ] Split view
-  - [ ] Multiple windows
 
 ## Technical Improvements
 - [ ] Error handling
