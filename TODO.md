@@ -90,15 +90,17 @@
 
 ## Technical Improvements
 - [ ] Error handling
-  - [ ] Better error messages
+  - [x] Better error messages
   - [ ] Recovery options
+  - [x] Info logging
   - [ ] Error logging
-- [ ] Performance
-  - [ ] Faster chapter loading
-  - [ ] Memory optimization
-  - [ ] Caching
+- [x] Performance
+  - [x] Faster chapter loading
+  - [x] Memory optimization
+  - [x] Chapter search indexing
+  - [x] Caching
 - [ ] Testing
-  - [ ] Unit tests
+  - [x] Unit tests
   - [ ] Integration tests
   - [ ] Performance tests
 - [ ] Documentation
