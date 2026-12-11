@@ -195,20 +195,39 @@ fn main() -> Result<()> {
 
 fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> {
     let flush_delay = Duration::from_millis(500);
+    let index_poll_interval = Duration::from_millis(120);
     let mut needs_redraw = true;
 
     loop {
+        if app.reader.poll_background_index() {
+            needs_redraw = true;
+        }
+
         if needs_redraw {
             terminal.draw(|f| ui::draw(f, app))?;
             needs_redraw = false;
         }
 
-        let event = if let Some(dirty_at) = app.bookmarks.dirty_since() {
-            let remaining = flush_delay.saturating_sub(dirty_at.elapsed());
-            if event::poll(remaining)? {
+        let poll_timeout = match (app.bookmarks.dirty_since(), app.reader.is_indexing()) {
+            (Some(dirty_at), true) => Some(
+                flush_delay
+                    .saturating_sub(dirty_at.elapsed())
+                    .min(index_poll_interval),
+            ),
+            (Some(dirty_at), false) => Some(flush_delay.saturating_sub(dirty_at.elapsed())),
+            (None, true) => Some(index_poll_interval),
+            (None, false) => None,
+        };
+
+        let event = if let Some(timeout) = poll_timeout {
+            if event::poll(timeout)? {
                 Some(event::read()?)
             } else {
-                app.bookmarks.flush();
+                if let Some(dirty_at) = app.bookmarks.dirty_since() {
+                    if dirty_at.elapsed() >= flush_delay {
+                        app.bookmarks.flush();
+                    }
+                }
                 None
             }
         } else {

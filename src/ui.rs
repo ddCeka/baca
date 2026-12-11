@@ -76,10 +76,15 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Clear, popup_area);
 
     let total_hits = app.reader.global_search_matches.len();
-    let title = if app.reader.global_search_query.is_empty() {
-        " Global Search (All Chapters) ".to_string()
+    let indexing_suffix = if app.reader.is_indexing() {
+        " [Indexing…]"
+    } else {
+        ""
+    };
+    let title = if app.reader.global_search_query.chars().count() < 2 {
+        format!(" Global Search (All Chapters){} ", indexing_suffix)
     } else if total_hits == 0 {
-        " Global Search (0 matches) ".to_string()
+        format!(" Global Search (0 matches){} ", indexing_suffix)
     } else {
         let cur = app
             .reader
@@ -87,7 +92,10 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
             .selected()
             .map(|i| i + 1)
             .unwrap_or(0);
-        format!(" Global Search ({}/{}) ", cur, total_hits)
+        format!(
+            " Global Search ({}/{}){} ",
+            cur, total_hits, indexing_suffix
+        )
     };
 
     let outer_block = Block::default()
@@ -146,14 +154,24 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let visible_rows = results_block.inner(modal_chunks[1]).height as usize;
 
     let mut view_state = ListState::default();
-    let items: Vec<ListItem> = if app.reader.global_search_query.is_empty() {
+    let items: Vec<ListItem> = if app.reader.global_search_query.chars().count() < 2 {
+        let hint = if app.reader.is_indexing() {
+            "Indexing book chapters in background... Type 2+ characters to search."
+        } else {
+            "Type at least 2 characters to search across all chapters..."
+        };
         vec![ListItem::new(Span::styled(
-            "Type to search across all chapters in this book...",
+            hint,
             Style::default().fg(colors.muted),
         ))]
     } else if total_hits == 0 {
+        let empty_msg = if app.reader.is_indexing() {
+            "Still indexing chapters..."
+        } else {
+            "No matches found in any chapter."
+        };
         vec![ListItem::new(Span::styled(
-            "No matches found in any chapter.",
+            empty_msg,
             Style::default().fg(colors.muted),
         ))]
     } else {

@@ -1,7 +1,9 @@
 use std::{
     fs::{self, File},
     io::BufReader,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -46,6 +48,11 @@ pub struct GlobalSearchMatch {
     pub suffix: String,
 }
 
+struct ChapterIndexResult {
+    file_path: String,
+    chapters: Vec<String>,
+}
+
 pub struct BookReader {
     current_epub: Option<EpubDoc<BufReader<File>>>,
     pub current_file: Option<String>,
@@ -70,6 +77,8 @@ pub struct BookReader {
     pub current_match_idx: Option<usize>,
 
     chapter_text_cache: Vec<Option<String>>,
+    all_chapters_indexed: bool,
+    index_rx: Option<Receiver<ChapterIndexResult>>,
     pub global_search_query: String,
     pub global_search_matches: Vec<GlobalSearchMatch>,
     pub global_search_state: ListState,
@@ -106,6 +115,8 @@ impl BookReader {
             search_matches: Vec::new(),
             current_match_idx: None,
             chapter_text_cache: Vec::new(),
+            all_chapters_indexed: false,
+            index_rx: None,
             global_search_query: String::new(),
             global_search_matches: Vec::new(),
             global_search_state: ListState::default(),
@@ -116,6 +127,69 @@ impl BookReader {
 
     pub fn is_loaded(&self) -> bool {
         self.current_epub.is_some()
+    }
+
+    pub fn is_indexing(&self) -> bool {
+        self.index_rx.is_some() && !self.all_chapters_indexed
+    }
+
+    pub fn poll_background_index(&mut self) -> bool {
+        let Some(rx) = &self.index_rx else {
+            return false;
+        };
+
+        match rx.try_recv() {
+            Ok(result) => {
+                self.index_rx = None;
+                if self.current_file.as_deref() == Some(result.file_path.as_str()) {
+                    self.chapter_text_cache = result.chapters.into_iter().map(Some).collect();
+                    self.all_chapters_indexed = true;
+                    if !self.global_search_query.is_empty() {
+                        self.recompute_global_search();
+                    }
+                    return true;
+                }
+                false
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.index_rx = None;
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => false,
+        }
+    }
+
+    fn spawn_background_indexer(&mut self, canonical_path: PathBuf, path_str: String) {
+        let (tx, rx) = mpsc::channel();
+        self.index_rx = Some(rx);
+        self.all_chapters_indexed = false;
+
+        thread::spawn(move || {
+            let Ok(mut doc) = EpubDoc::new(&canonical_path) else {
+                return;
+            };
+            let total = doc.get_num_chapters();
+            let mut chapters = Vec::with_capacity(total);
+            doc.set_current_chapter(0);
+
+            for idx in 0..total {
+                if idx > 0 && !doc.go_next() {
+                    break;
+                }
+                let plain = if let Some((raw_html, _)) = doc.get_current_str() {
+                    let processed = process_html_content(&raw_html);
+                    strip_sentinels(&processed)
+                } else {
+                    String::new()
+                };
+                chapters.push(plain);
+            }
+
+            let _ = tx.send(ChapterIndexResult {
+                file_path: path_str,
+                chapters,
+            });
+        });
     }
 
     fn invalidate_caches(&mut self) {
@@ -139,11 +213,13 @@ impl BookReader {
             Ok(mut doc) => {
                 self.total_chapters = doc.get_num_chapters();
                 self.chapter_text_cache = vec![None; self.total_chapters];
+                self.all_chapters_indexed = false;
+                self.index_rx = None;
                 self.global_search_query.clear();
                 self.global_search_matches.clear();
                 self.global_search_state.select(None);
 
-                if let Some(bookmark) = bookmarks.get_bookmark(&path_str).cloned() {
+                if let Some(bookmark) = bookmarks.get_bookmark(&path_str) {
                     self.font_scale = bookmark.font_scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
                     if Self::seek_doc_chapter(&mut doc, bookmark.chapter) {
                         self.current_chapter = bookmark.chapter;
@@ -165,8 +241,9 @@ impl BookReader {
                 }
 
                 self.current_epub = Some(doc);
-                self.current_file = Some(path_str);
+                self.current_file = Some(path_str.clone());
                 self.update_content(colors, prefs);
+                self.spawn_background_indexer(canonical, path_str);
                 true
             }
             Err(e) => {
@@ -381,48 +458,13 @@ impl BookReader {
         true
     }
 
-    fn ensure_all_chapters_cached(&mut self) {
-        if self.chapter_text_cache.len() != self.total_chapters {
-            self.chapter_text_cache = vec![None; self.total_chapters];
-        }
-        if self.chapter_text_cache.iter().all(|c| c.is_some()) {
-            return;
-        }
-
-        let Some(doc) = &mut self.current_epub else {
-            return;
-        };
-
-        let saved_chapter = self.current_chapter;
-        doc.set_current_chapter(0);
-
-        for idx in 0..self.total_chapters {
-            if idx > 0 && !doc.go_next() {
-                break;
-            }
-            if self.chapter_text_cache[idx].is_none() {
-                let plain = if let Some((raw_html, _)) = doc.get_current_str() {
-                    let processed = process_html_content(&raw_html);
-                    strip_sentinels(&processed)
-                } else {
-                    String::new()
-                };
-                self.chapter_text_cache[idx] = Some(plain);
-            }
-        }
-
-        let _ = Self::seek_doc_chapter(doc, saved_chapter);
-    }
-
     fn recompute_global_search(&mut self) {
         self.global_search_matches.clear();
         self.global_search_state.select(None);
 
-        if self.global_search_query.is_empty() {
+        if self.global_search_query.chars().count() < 2 {
             return;
         }
-
-        self.ensure_all_chapters_cached();
 
         let Ok(matcher) = RegexBuilder::new(&regex::escape(&self.global_search_query))
             .case_insensitive(!self.search_case_sensitive)
@@ -949,6 +991,7 @@ fn build_match_snippet(
 fn highlight_line_ranges(line: &Line<'static>, ranges: &[(usize, usize, Style)]) -> Line<'static> {
     let mut new_spans: Vec<Span<'static>> = Vec::new();
     let mut char_pos = 0usize;
+    let mut range_idx = 0usize;
 
     for span in &line.spans {
         let base_style = span.style;
@@ -956,9 +999,12 @@ fn highlight_line_ranges(line: &Line<'static>, ranges: &[(usize, usize, Style)])
         let mut current_style = base_style;
 
         for ch in span.content.chars() {
+            while range_idx < ranges.len() && ranges[range_idx].1 <= char_pos {
+                range_idx += 1;
+            }
             let override_style = ranges
-                .iter()
-                .find(|(s, e, _)| char_pos >= *s && char_pos < *e)
+                .get(range_idx)
+                .filter(|(s, e, _)| char_pos >= *s && char_pos < *e)
                 .map(|(_, _, st)| *st);
             let target_style = override_style.unwrap_or(base_style);
 
@@ -1232,6 +1278,7 @@ mod tests {
         let mut reader = BookReader::new(colors).unwrap();
         reader.total_chapters = 3;
         reader.current_chapter = 1;
+        reader.all_chapters_indexed = true;
         reader.chapter_text_cache = vec![
             Some("Intro chapter without match".to_string()),
             Some("First dragon appears in chapter two".to_string()),
