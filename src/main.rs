@@ -97,7 +97,15 @@ impl App {
                 epub_files.sort();
             }
         }
-        info!("Found EPUB files in {:?}: {:?}", books_dir, epub_files);
+        info!("Found {} EPUB files in {:?}", epub_files.len(), books_dir);
+        if log::log_enabled!(log::Level::Debug) {
+            for file in &epub_files {
+                log::debug!(
+                    "  - {}",
+                    file.file_name().unwrap_or_default().to_string_lossy()
+                );
+            }
+        }
 
         let mut list_state = ListState::default();
         if !epub_files.is_empty() {
