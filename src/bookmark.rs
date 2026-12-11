@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::time::Instant;
 
 fn default_font_scale() -> i8 {
     0
@@ -24,7 +25,7 @@ pub struct Bookmarks {
     #[serde(skip)]
     file_path: PathBuf,
     #[serde(skip)]
-    dirty: bool,
+    dirty_since: Option<Instant>,
 }
 
 impl Bookmarks {
@@ -32,7 +33,7 @@ impl Bookmarks {
         Self {
             books: HashMap::new(),
             file_path,
-            dirty: false,
+            dirty_since: None,
         }
     }
 
@@ -54,7 +55,7 @@ impl Bookmarks {
             let mut bookmarks: Self = serde_json::from_str(&content)
                 .with_context(|| format!("Failed to parse {:?}", path))?;
             bookmarks.file_path = path;
-            bookmarks.dirty = false;
+            bookmarks.dirty_since = None;
             Ok(bookmarks)
         } else {
             Ok(Self::new(path))
@@ -70,16 +71,20 @@ impl Bookmarks {
         }
         let content = serde_json::to_string_pretty(self)?;
         fs::write(&self.file_path, content)?;
-        self.dirty = false;
+        self.dirty_since = None;
         Ok(())
     }
 
     pub fn flush(&mut self) {
-        if self.dirty {
+        if self.dirty_since.is_some() {
             if let Err(e) = self.save() {
                 log::error!("Failed to flush bookmarks: {}", e);
             }
         }
+    }
+
+    pub fn dirty_since(&self) -> Option<Instant> {
+        self.dirty_since
     }
 
     pub fn get_bookmark(&self, path: &str) -> Option<&Bookmark> {
@@ -102,7 +107,7 @@ impl Bookmarks {
                 font_scale,
             },
         );
-        self.dirty = true;
+        self.dirty_since.get_or_insert_with(Instant::now);
     }
 }
 
