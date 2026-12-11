@@ -1,7 +1,7 @@
 mod bookmark;
 mod config;
+mod html;
 mod reader;
-mod regex_patterns;
 mod theme;
 mod ui;
 

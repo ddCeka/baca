@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use epub::doc::EpubDoc;
 use log::{debug, error, info};
 use ratatui::{
@@ -16,14 +16,11 @@ use ratatui::{
 use regex::RegexBuilder;
 
 use crate::bookmark::Bookmarks;
-use crate::regex_patterns::RegexPatterns;
+use crate::html::{BOLD_SENTINEL, ITALIC_SENTINEL, process_html_content, strip_sentinels};
 use crate::theme::ThemeColors;
 
 pub const MIN_FONT_SCALE: i8 = -3;
 pub const MAX_FONT_SCALE: i8 = 6;
-
-const ITALIC_SENTINEL: char = '\x01';
-const BOLD_SENTINEL: char = '\x02';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayoutPrefs {
@@ -65,7 +62,6 @@ pub struct BookReader {
     pub font_scale: i8,
     last_scroll_time: Instant,
     scroll_speed: usize,
-    regex: RegexPatterns,
     pub debug_mode: bool,
 
     pub search_query: String,
@@ -84,7 +80,6 @@ pub struct BookReader {
 
 impl BookReader {
     pub fn new(colors: ThemeColors) -> Result<Self> {
-        let regex = RegexPatterns::new().context("Failed to compile regex patterns")?;
         let initial_lines = vec![Line::from(Span::styled(
             "Select a book and press Enter to read",
             Style::default().fg(colors.muted),
@@ -105,7 +100,6 @@ impl BookReader {
             font_scale: 0,
             last_scroll_time: Instant::now(),
             scroll_speed: 1,
-            regex,
             debug_mode: false,
             search_query: String::new(),
             search_case_sensitive: false,
@@ -253,12 +247,12 @@ impl BookReader {
                         .collect();
                     self.current_content = Some(content);
                 } else {
-                    let text = Self::process_html_content(&content, &self.regex);
+                    let text = process_html_content(&content);
                     if self.current_chapter < self.chapter_text_cache.len()
                         && self.chapter_text_cache[self.current_chapter].is_none()
                     {
                         self.chapter_text_cache[self.current_chapter] =
-                            Some(Self::strip_sentinels(&text));
+                            Some(strip_sentinels(&text));
                     }
                     if text.is_empty() {
                         let msg = "No content available in this chapter.".to_string();
@@ -408,8 +402,8 @@ impl BookReader {
             }
             if self.chapter_text_cache[idx].is_none() {
                 let plain = if let Some((raw_html, _)) = doc.get_current_str() {
-                    let processed = Self::process_html_content(&raw_html, &self.regex);
-                    Self::strip_sentinels(&processed)
+                    let processed = process_html_content(&raw_html);
+                    strip_sentinels(&processed)
                 } else {
                     String::new()
                 };
@@ -473,10 +467,6 @@ impl BookReader {
                 .unwrap_or(0);
             self.global_search_state.select(Some(initial));
         }
-    }
-
-    fn strip_sentinels(text: &str) -> String {
-        text.replace([ITALIC_SENTINEL, BOLD_SENTINEL], "")
     }
 
     pub fn set_search_query(
@@ -826,73 +816,6 @@ impl BookReader {
                 self.font_scale,
             );
         }
-    }
-
-    pub fn process_html_content(content: &str, regex: &RegexPatterns) -> String {
-        let text = content
-            .replace('\n', "")
-            .replace([ITALIC_SENTINEL, BOLD_SENTINEL], "");
-        let text = regex.css_rule.replace_all(&text, "");
-        let text = regex.h_open.replace_all(&text, "\n");
-        let text = regex.h_close.replace_all(&text, "\n");
-        let text = regex.multi_space.replace_all(&text, " ");
-        let text = regex.leading_space.replace_all(&text, "");
-        let text = regex.line_leading_space.replace_all(&text, "\n");
-
-        let mut first_paragraph = true;
-        let text = regex.p_tag.replace_all(&text, |_: &regex::Captures| {
-            if first_paragraph {
-                first_paragraph = false;
-                ""
-            } else {
-                "\n    "
-            }
-        });
-
-        let italic_str = ITALIC_SENTINEL.to_string();
-        let bold_str = BOLD_SENTINEL.to_string();
-
-        let text = text
-            .replace("</p>", "")
-            .replace("<br>", "\n")
-            .replace("<br/>", "\n")
-            .replace("<br />", "\n")
-            .replace("<blockquote>", "\n    ")
-            .replace("</blockquote>", "\n")
-            .replace("<em>", &italic_str)
-            .replace("</em>", &italic_str)
-            .replace("<i>", &italic_str)
-            .replace("</i>", &italic_str)
-            .replace("<strong>", &bold_str)
-            .replace("</strong>", &bold_str)
-            .replace("<b>", &bold_str)
-            .replace("</b>", &bold_str);
-
-        let text = regex.remaining_tags.replace_all(&text, "");
-
-        let text = text
-            .replace("&nbsp;", " ")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'")
-            .replace("&mdash;", "—")
-            .replace("&ndash;", "–")
-            .replace("&hellip;", "...")
-            .replace("&ldquo;", "\u{201C}")
-            .replace("&rdquo;", "\u{201D}")
-            .replace("&lsquo;", "\u{2018}")
-            .replace("&rsquo;", "\u{2019}");
-
-        let text = regex.empty_lines.replace_all(&text, "\n");
-        let mut text = regex.multi_newline.replace_all(&text, "\n").into_owned();
-
-        if text.starts_with("\n    ") {
-            text.replace_range(1..5, "");
-        }
-
-        text.trim().to_string()
     }
 
     fn build_styled_lines(
@@ -1260,10 +1183,9 @@ mod tests {
     #[test]
     fn test_literal_underscores_and_asterisks_preserved() {
         let colors = Base16Palette::default_dark().resolve();
-        let regex = RegexPatterns::new().unwrap();
         let html =
             "Use snake_case_var and 2 * 3 ** 4 with <em>italics</em> and <strong>bold</strong>.";
-        let processed = BookReader::process_html_content(html, &regex);
+        let processed = process_html_content(html);
         let lines = BookReader::build_styled_lines(&processed, 0, 0, colors);
 
         let plain: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
