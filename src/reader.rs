@@ -1220,7 +1220,9 @@ mod tests {
         assert!(expected_visual_row > 10);
         assert_eq!(
             reader.scroll_offset,
-            expected_visual_row.saturating_sub(10 / 3)
+            expected_visual_row
+                .saturating_sub(10 / 3)
+                .min(reader.max_scroll)
         );
     }
 
