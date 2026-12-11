@@ -9,7 +9,7 @@ use std::{
     fs::{self, File},
     io::{Stdout, stdout},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -186,21 +186,33 @@ fn main() -> Result<()> {
 }
 
 fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> {
-    let tick_rate = Duration::from_millis(250);
-    let mut last_tick = Instant::now();
+    let flush_delay = Duration::from_millis(500);
+    let mut needs_redraw = true;
 
     loop {
-        terminal.draw(|f| ui::draw(f, app))?;
-        let timeout = tick_rate
-            .checked_sub(last_tick.elapsed())
-            .unwrap_or(Duration::ZERO);
+        if needs_redraw {
+            terminal.draw(|f| ui::draw(f, app))?;
+            needs_redraw = false;
+        }
 
-        if event::poll(timeout)? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind != KeyEventKind::Press {
-                    continue;
-                }
+        let event = if let Some(dirty_at) = app.bookmarks.dirty_since() {
+            let remaining = flush_delay.saturating_sub(dirty_at.elapsed());
+            if event::poll(remaining)? {
+                Some(event::read()?)
+            } else {
+                app.bookmarks.flush();
+                None
+            }
+        } else {
+            Some(event::read()?)
+        };
 
+        match event {
+            Some(Event::Resize(_, _)) => {
+                needs_redraw = true;
+            }
+            Some(Event::Key(key)) if key.kind == KeyEventKind::Press => {
+                needs_redraw = true;
                 let prefs = app.layout_prefs();
 
                 if app.mode == Mode::SearchInput {
@@ -215,7 +227,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                             app.mode = Mode::Content;
                         }
                         KeyCode::Backspace => {
-                            let mut q = app.reader.search_query.clone();
+                            let mut q = std::mem::take(&mut app.reader.search_query);
                             q.pop();
                             app.reader
                                 .set_search_query(q, app.colors, prefs, true, None);
@@ -230,7 +242,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                             if !key.modifiers.contains(KeyModifiers::CONTROL)
                                 && !key.modifiers.contains(KeyModifiers::ALT) =>
                         {
-                            let mut q = app.reader.search_query.clone();
+                            let mut q = std::mem::take(&mut app.reader.search_query);
                             q.push(c);
                             app.reader
                                 .set_search_query(q, app.colors, prefs, true, None);
@@ -274,7 +286,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                             app.reader.toggle_global_search_case();
                         }
                         KeyCode::Backspace => {
-                            let mut q = app.reader.global_search_query.clone();
+                            let mut q = std::mem::take(&mut app.reader.global_search_query);
                             q.pop();
                             app.reader.set_global_search_query(q);
                         }
@@ -282,7 +294,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                             if !key.modifiers.contains(KeyModifiers::CONTROL)
                                 && !key.modifiers.contains(KeyModifiers::ALT) =>
                         {
-                            let mut q = app.reader.global_search_query.clone();
+                            let mut q = std::mem::take(&mut app.reader.global_search_query);
                             q.push(c);
                             app.reader.set_global_search_query(q);
                         }
@@ -497,11 +509,7 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
                     _ => {}
                 }
             }
-        }
-
-        if last_tick.elapsed() >= tick_rate {
-            app.bookmarks.flush();
-            last_tick = Instant::now();
+            _ => {}
         }
     }
 }
