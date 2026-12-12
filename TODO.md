@@ -91,7 +91,7 @@
 ## Technical Improvements
 - [ ] Error handling
   - [x] Better error messages
-  - [ ] Recovery options
+  - [x] Recovery options
   - [x] Info logging
   - [ ] Error logging
 - [x] Performance
@@ -106,4 +106,4 @@
 - [ ] Documentation
   - [ ] User guide
   - [ ] API documentation
-  - [ ] Development guide 
+  - [ ] Development guide

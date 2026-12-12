@@ -50,32 +50,44 @@ impl AppConfig {
         Ok(home.join(".config").join("baca").join("config.json"))
     }
 
-    pub fn load_or_create() -> Result<Self> {
+    pub fn load_or_create() -> Result<(Self, Option<String>)> {
         let path = Self::config_path()?;
         if path.exists() {
             let content = fs::read_to_string(&path)
                 .with_context(|| format!("Failed to read config file: {path:?}"))?;
-            let mut cfg: Self = serde_json::from_str(&content)
-                .with_context(|| format!("Failed to parse config file: {path:?}"))?;
-            cfg.books_dir = expand_tilde(&cfg.books_dir)?;
-            cfg.paragraph_spacing = cfg
-                .paragraph_spacing
-                .clamp(MIN_PARAGRAPH_SPACING, MAX_PARAGRAPH_SPACING);
-            cfg.margin = cfg.margin.clamp(MIN_MARGIN, MAX_MARGIN);
-            Ok(cfg)
-        } else {
-            let cfg = Self {
-                books_dir: Self::default_books_dir()?,
-                theme: ThemePreset::Dark,
-                custom_palette: Some(Base16Palette::default_dark()),
-                paragraph_spacing: default_paragraph_spacing(),
-                margin: default_margin(),
-                line_spacing: false,
-                justified: false,
-            };
-            cfg.save()?;
-            Ok(cfg)
+            match serde_json::from_str::<Self>(&content) {
+                Ok(mut cfg) => {
+                    cfg.books_dir = expand_tilde(&cfg.books_dir)?;
+                    cfg.paragraph_spacing = cfg
+                        .paragraph_spacing
+                        .clamp(MIN_PARAGRAPH_SPACING, MAX_PARAGRAPH_SPACING);
+                    cfg.margin = cfg.margin.clamp(MIN_MARGIN, MAX_MARGIN);
+                    return Ok((cfg, None));
+                }
+                Err(e) => {
+                    log::error!("Corrupted config.json ({e}); backing up to .bak");
+                    let _ = fs::rename(&path, path.with_extension("json.bak"));
+                    let cfg = Self::default_config()?;
+                    cfg.save()?;
+                    return Ok((cfg, Some("Invalid config.json (backed up to .bak)".into())));
+                }
+            }
         }
+        let cfg = Self::default_config()?;
+        cfg.save()?;
+        Ok((cfg, None))
+    }
+
+    fn default_config() -> Result<Self> {
+        Ok(Self {
+            books_dir: Self::default_books_dir()?,
+            theme: ThemePreset::Dark,
+            custom_palette: Some(Base16Palette::default_dark()),
+            paragraph_spacing: default_paragraph_spacing(),
+            margin: default_margin(),
+            line_spacing: false,
+            justified: false,
+        })
     }
 
     pub fn save(&self) -> Result<()> {

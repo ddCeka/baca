@@ -203,7 +203,7 @@ impl BookReader {
         bookmarks: &Bookmarks,
         colors: ThemeColors,
         prefs: LayoutPrefs,
-    ) -> bool {
+    ) -> Result<(), String> {
         let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let path_str = canonical.to_string_lossy().to_string();
         info!("Attempting to load EPUB: {path_str}");
@@ -243,11 +243,12 @@ impl BookReader {
                 self.current_file = Some(path_str.clone());
                 self.update_content(colors, prefs);
                 self.spawn_background_indexer(canonical, path_str);
-                true
+                Ok(())
             }
             Err(e) => {
                 error!("Failed to load EPUB {path_str}: {e}");
-                false
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                Err(format!("Failed to open '{name}': invalid EPUB"))
             }
         }
     }

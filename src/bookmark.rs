@@ -47,19 +47,28 @@ impl Bookmarks {
         Ok(base_dir.join("bookmarks.json"))
     }
 
-    pub fn load() -> Result<Self> {
+    pub fn load() -> Result<(Self, Option<String>)> {
         let path = Self::default_path()?;
         if path.exists() {
             let content =
                 fs::read_to_string(&path).with_context(|| format!("Failed to read {path:?}"))?;
-            let mut bookmarks: Self = serde_json::from_str(&content)
-                .with_context(|| format!("Failed to parse {path:?}"))?;
-            bookmarks.file_path = path;
-            bookmarks.dirty_since = None;
-            Ok(bookmarks)
-        } else {
-            Ok(Self::new(path))
+            match serde_json::from_str::<Self>(&content) {
+                Ok(mut bookmarks) => {
+                    bookmarks.file_path = path;
+                    bookmarks.dirty_since = None;
+                    return Ok((bookmarks, None));
+                }
+                Err(e) => {
+                    log::error!("Corrupted bookmarks.json ({e}); backing up to .bak");
+                    let _ = fs::rename(&path, path.with_extension("json.bak"));
+                    return Ok((
+                        Self::new(path),
+                        Some("Invalid bookmarks.json (backed up to .bak)".into()),
+                    ));
+                }
+            }
         }
+        Ok((Self::new(path), None))
     }
 
     pub fn save(&mut self) -> Result<()> {
