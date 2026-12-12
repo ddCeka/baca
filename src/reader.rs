@@ -2,7 +2,11 @@ use std::{
     fs::{self, File},
     io::BufReader,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -78,6 +82,7 @@ pub struct BookReader {
     chapter_text_cache: Vec<Option<String>>,
     all_chapters_indexed: bool,
     index_rx: Option<Receiver<ChapterIndexResult>>,
+    index_cancel: Option<Arc<AtomicBool>>,
     pub global_search_query: String,
     pub global_search_matches: Vec<GlobalSearchMatch>,
     pub global_search_state: ListState,
@@ -116,6 +121,7 @@ impl BookReader {
             chapter_text_cache: Vec::new(),
             all_chapters_indexed: false,
             index_rx: None,
+            index_cancel: None,
             global_search_query: String::new(),
             global_search_matches: Vec::new(),
             global_search_state: ListState::default(),
@@ -140,6 +146,7 @@ impl BookReader {
         match rx.try_recv() {
             Ok(result) => {
                 self.index_rx = None;
+                self.index_cancel = None;
                 if self.current_file.as_deref() == Some(result.file_path.as_str()) {
                     self.chapter_text_cache = result.chapters.into_iter().map(Some).collect();
                     self.all_chapters_indexed = true;
@@ -152,6 +159,7 @@ impl BookReader {
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.index_rx = None;
+                self.index_cancel = None;
                 false
             }
             Err(mpsc::TryRecvError::Empty) => false,
@@ -159,11 +167,18 @@ impl BookReader {
     }
 
     fn spawn_background_indexer(&mut self, canonical_path: PathBuf, path_str: String) {
+        self.cancel_background_indexer();
+
         let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
         self.index_rx = Some(rx);
+        self.index_cancel = Some(Arc::clone(&cancel));
         self.all_chapters_indexed = false;
 
         thread::spawn(move || {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
             let Ok(mut doc) = EpubDoc::new(&canonical_path) else {
                 return;
             };
@@ -172,6 +187,9 @@ impl BookReader {
             doc.set_current_chapter(0);
 
             for idx in 0..total {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
                 if idx > 0 && !doc.go_next() {
                     break;
                 }
@@ -184,11 +202,20 @@ impl BookReader {
                 chapters.push(plain);
             }
 
-            let _ = tx.send(ChapterIndexResult {
-                file_path: path_str,
-                chapters,
-            });
+            if !cancel.load(Ordering::Relaxed) {
+                let _ = tx.send(ChapterIndexResult {
+                    file_path: path_str,
+                    chapters,
+                });
+            }
         });
+    }
+
+    fn cancel_background_indexer(&mut self) {
+        if let Some(flag) = self.index_cancel.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        self.index_rx = None;
     }
 
     fn invalidate_caches(&mut self) {
@@ -210,6 +237,7 @@ impl BookReader {
 
         match EpubDoc::new(&canonical) {
             Ok(mut doc) => {
+                self.cancel_background_indexer();
                 self.total_chapters = doc.get_num_chapters();
                 self.chapter_text_cache = vec![None; self.total_chapters];
                 self.all_chapters_indexed = false;
@@ -943,6 +971,12 @@ impl BookReader {
             style = style.fg(colors.fg_bright).bold();
         }
         Span::styled(text, style)
+    }
+}
+
+impl Drop for BookReader {
+    fn drop(&mut self) {
+        self.cancel_background_indexer();
     }
 }
 
