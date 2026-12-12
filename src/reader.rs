@@ -965,6 +965,37 @@ impl BookReader {
         }
     }
 
+    pub fn page_down(
+        &mut self,
+        bookmarks: &mut Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) {
+        if !self.is_loaded() {
+            return;
+        }
+        if self.scroll_offset >= self.max_scroll {
+            self.next_chapter(bookmarks, colors, prefs);
+        } else {
+            let step = self.last_known_height.saturating_sub(2).max(1);
+            self.scroll_offset = self.scroll_offset.saturating_add(step).min(self.max_scroll);
+            self.save_bookmark(bookmarks);
+        }
+    }
+
+    pub fn page_up(&mut self, bookmarks: &mut Bookmarks, colors: ThemeColors, prefs: LayoutPrefs) {
+        if !self.is_loaded() {
+            return;
+        }
+        if self.scroll_offset == 0 {
+            self.prev_chapter(bookmarks, colors, prefs);
+        } else {
+            let step = self.last_known_height.saturating_sub(2).max(1);
+            self.scroll_offset = self.scroll_offset.saturating_sub(step);
+            self.save_bookmark(bookmarks);
+        }
+    }
+
     pub fn scroll_by(&mut self, delta: isize, bookmarks: &mut Bookmarks) {
         if self.current_content.is_none() {
             return;

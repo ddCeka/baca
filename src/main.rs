@@ -13,7 +13,7 @@ use ratatui::{
     crossterm::{
         event::{
             self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind,
-            KeyModifiers, MouseEventKind,
+            KeyModifiers, MouseButton, MouseEventKind,
         },
         execute,
     },
@@ -200,6 +200,23 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             Mode::Content | Mode::SearchInput => {
                                 app.reader.scroll_by(-3, &mut app.bookmarks);
                             }
+                        }
+                    }
+                    MouseEventKind::Down(MouseButton::Left)
+                        if app.mode == Mode::Content && app.reader.is_loaded() =>
+                    {
+                        needs_redraw = true;
+                        let prefs = app.layout_prefs();
+                        let width = terminal.size()?.width;
+                        let zone = (width / 4).max(1);
+
+                        if mouse.column < zone {
+                            app.reader.page_up(&mut app.bookmarks, app.colors, prefs);
+                        } else if mouse.column >= width.saturating_sub(zone) {
+                            app.reader.page_down(&mut app.bookmarks, app.colors, prefs);
+                        } else {
+                            app.reader.open_toc();
+                            app.mode = Mode::Toc;
                         }
                     }
                     _ => {}
@@ -393,12 +410,12 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                     }
                     KeyCode::PageDown | KeyCode::Char(' ') => {
                         if app.mode == Mode::Content {
-                            app.reader.scroll_by(10, &mut app.bookmarks);
+                            app.reader.page_down(&mut app.bookmarks, app.colors, prefs);
                         }
                     }
                     KeyCode::PageUp => {
                         if app.mode == Mode::Content {
-                            app.reader.scroll_by(-10, &mut app.bookmarks);
+                            app.reader.page_up(&mut app.bookmarks, app.colors, prefs);
                         }
                     }
                     KeyCode::Char('h') | KeyCode::Left => {
