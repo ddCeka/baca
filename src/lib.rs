@@ -27,6 +27,7 @@ pub enum Mode {
     SearchInput,
     GlobalSearch,
     Toc,
+    Help,
 }
 
 pub struct App {
@@ -41,6 +42,7 @@ pub struct App {
     pub bookmarks: Bookmarks,
     pub books_dir: PathBuf,
     pub status_error: Option<String>,
+    pub help_scroll: usize,
 }
 
 impl App {
@@ -97,6 +99,7 @@ impl App {
             bookmarks,
             books_dir,
             status_error,
+            help_scroll: 0,
         };
 
         app.rebuild_visible_books(initial_file.as_deref());

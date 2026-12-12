@@ -73,17 +73,16 @@
 - [ ] Status bar
   - [ ] Current chapter
   - [ ] Reading progress
-  - [ ] Time spent
-  - [ ] Reading speed
-- [ ] Help system
-  - [ ] Keyboard shortcuts help
-  - [ ] Command reference
-  - [ ] Generate command reference
+  - [x] Time spent
+  - [x] Reading speed
+- [x] Help system
+  - [x] Keyboard shortcuts help
+  - [x] Command reference
   - [x] Quick tips
-- [ ] Input methods
+- [x] Input methods
   - [x] Mouse support
   - [x] Touch support
-  - [ ] Keyboard shortcuts
+  - [x] Vim like nav shortcuts
 - [ ] View handling
   - [x] Resize support
   - [ ] Split view

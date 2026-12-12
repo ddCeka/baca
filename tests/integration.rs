@@ -51,6 +51,7 @@ fn mock_app(dir: PathBuf) -> App {
         bookmarks: Bookmarks::new(dir.join("bookmarks.json")),
         books_dir: dir,
         status_error: None,
+        help_scroll: 0,
     }
 }
 
@@ -70,6 +71,7 @@ fn test_ui_renders_desktop_and_narrow_viewports_without_panic() {
             Mode::SearchInput,
             Mode::GlobalSearch,
             Mode::Toc,
+            Mode::Help,
         ] {
             app.mode = mode;
             terminal.draw(|f| ui::draw(f, &mut app)).unwrap();

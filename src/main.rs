@@ -190,6 +190,9 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             Mode::Content | Mode::SearchInput => {
                                 app.reader.scroll_by(3, &mut app.bookmarks);
                             }
+                            Mode::Help => {
+                                app.help_scroll = app.help_scroll.saturating_add(3);
+                            }
                         }
                     }
                     MouseEventKind::ScrollUp => {
@@ -210,6 +213,9 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             }
                             Mode::Content | Mode::SearchInput => {
                                 app.reader.scroll_by(-3, &mut app.bookmarks);
+                            }
+                            Mode::Help => {
+                                app.help_scroll = app.help_scroll.saturating_sub(3);
                             }
                         }
                     }
@@ -388,6 +394,26 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                         }
                         KeyCode::Up | KeyCode::Char('k') => {
                             app.reader.toc_prev();
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
+                if app.mode == Mode::Help {
+                    match key.code {
+                        KeyCode::Esc | KeyCode::F(1) | KeyCode::Char('H' | 'q') => {
+                            app.mode = if app.reader.is_loaded() {
+                                Mode::Content
+                            } else {
+                                Mode::FileList
+                            };
+                        }
+                        KeyCode::Down | KeyCode::Char('j') => {
+                            app.help_scroll = app.help_scroll.saturating_add(1);
+                        }
+                        KeyCode::Up | KeyCode::Char('k') => {
+                            app.help_scroll = app.help_scroll.saturating_sub(1);
                         }
                         _ => {}
                     }
@@ -586,6 +612,10 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                         if app.mode == Mode::FileList {
                             app.refresh_books();
                         }
+                    }
+                    KeyCode::F(1) | KeyCode::Char('H') => {
+                        app.help_scroll = 0;
+                        app.mode = Mode::Help;
                     }
                     KeyCode::Char('d') if app.mode == Mode::Content => {
                         app.reader.toggle_debug(app.colors, prefs);

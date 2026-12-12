@@ -34,7 +34,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 None
             }
         }
-        Mode::Content | Mode::SearchInput | Mode::GlobalSearch | Mode::Toc => Some(chunks[0]),
+        Mode::Content | Mode::SearchInput | Mode::GlobalSearch | Mode::Toc | Mode::Help => {
+            Some(chunks[0])
+        }
     };
 
     if let Some(area) = content_area {
@@ -47,6 +49,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     if app.mode == Mode::Toc {
         render_toc_modal(f, app, chunks[0]);
+    }
+
+    if app.mode == Mode::Help {
+        render_help_modal(f, app, chunks[0]);
     }
 
     render_status_bar(f, app, chunks[1]);
@@ -409,6 +415,22 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         return;
     }
 
+    if app.mode == Mode::Help {
+        let bar = Line::from(vec![
+            Span::styled(
+                " HELP ",
+                Style::default().bg(colors.accent_cyan).fg(colors.bg).bold(),
+            ),
+            Span::styled(
+                "  [j/k or ↑/↓: Scroll | Esc/H/F1: Close]",
+                Style::default().bg(colors.status_bg).fg(colors.muted),
+            ),
+        ]);
+        let status = Paragraph::new(bar).style(Style::default().bg(colors.status_bg));
+        f.render_widget(status, area);
+        return;
+    }
+
     if let Some(ref err) = app.status_error {
         let bar = Line::from(vec![
             Span::styled(
@@ -481,7 +503,7 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
             }
         }
         Mode::Toc => "T: TOC",
-        Mode::FileFilter | Mode::SearchInput | Mode::GlobalSearch => "",
+        Mode::FileFilter | Mode::SearchInput | Mode::GlobalSearch | Mode::Help => "",
     };
 
     let mut spans = vec![Span::styled(
@@ -726,4 +748,92 @@ fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
         );
 
     f.render_stateful_widget(list, area, &mut app.list_state);
+}
+
+fn render_help_modal(f: &mut Frame, app: &mut App, area: Rect) {
+    let colors = app.colors;
+    let percent_x = if area.width < 70 { 94 } else { 70 };
+    let percent_y = if area.height < 20 { 88 } else { 78 };
+    let popup_area = centered_rect(percent_x, percent_y, area);
+
+    f.render_widget(Clear, popup_area);
+
+    let sections: &[(&str, &[(&str, &str)])] = &[
+        (
+            "Navigation & Taps",
+            &[
+                ("Left 25% Tap / Space", "Page up / Page down"),
+                ("Right 25% Tap / PgDn", "Page down (auto-next chapter)"),
+                ("Center 50% Tap / T", "Open Table of Contents"),
+                ("j/k or ↑/↓", "Scroll line by line"),
+                ("h/l or ←/→", "Previous / Next chapter"),
+                ("b / Tab / Esc", "Back to book list"),
+            ],
+        ),
+        (
+            "Search",
+            &[
+                ("/", "Search in current chapter"),
+                ("n / N", "Next / Previous match"),
+                ("?", "Global search across all chapters"),
+                ("c", "Toggle case sensitivity"),
+            ],
+        ),
+        (
+            "Typography & Speed",
+            &[
+                ("+ / - / 0", "Increase / Decrease / Reset text width"),
+                ("a / s / p", "Toggle justify / 2x line / para spacing"),
+                ("[ / ]", "Decrease / Increase side margin"),
+                ("w / W", "Increase / Decrease WPM (+/- 25)"),
+                ("t", "Cycle color theme"),
+            ],
+        ),
+        (
+            "Book List",
+            &[
+                ("/", "Filter books by title"),
+                ("o", "Cycle sort (Recent / A-Z / Z-A)"),
+                ("r", "Rescan books folder"),
+                ("q", "Quit baca"),
+            ],
+        ),
+    ];
+
+    let mut lines = Vec::new();
+    for (header, bindings) in sections {
+        lines.push(Line::from(Span::styled(
+            format!(" {header}"),
+            Style::default().fg(colors.accent_cyan).bold(),
+        )));
+        for (key, desc) in *bindings {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("   {key:<22}"),
+                    Style::default().fg(colors.accent_green).bold(),
+                ),
+                Span::styled(*desc, Style::default().fg(colors.fg)),
+            ]));
+        }
+        lines.push(Line::from(""));
+    }
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(colors.accent_cyan))
+        .title(Span::styled(
+            " Keybindings & Touch Zones ",
+            Style::default().fg(colors.title).bold(),
+        ))
+        .style(Style::default().bg(colors.bg).fg(colors.fg));
+
+    let inner_height = block.inner(popup_area).height as usize;
+    let max_scroll = lines.len().saturating_sub(inner_height);
+    app.help_scroll = app.help_scroll.min(max_scroll);
+
+    let paragraph = Paragraph::new(lines)
+        .block(block)
+        .scroll((app.help_scroll.min(u16::MAX as usize) as u16, 0));
+
+    f.render_widget(paragraph, popup_area);
 }
