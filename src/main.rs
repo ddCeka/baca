@@ -108,12 +108,14 @@ pub struct App {
     pub mode: Mode,
     pub bookmarks: Bookmarks,
     pub books_dir: PathBuf,
+    pub status_error: Option<String>,
 }
 
 impl App {
-    fn new(config: AppConfig, target: LaunchTarget) -> Result<Self> {
+    fn new(config: AppConfig, target: LaunchTarget, config_warn: Option<String>) -> Result<Self> {
         let colors = config.active_colors();
-        let bookmarks = Bookmarks::load().context("Failed to load bookmarks")?;
+        let (bookmarks, bm_warn) = Bookmarks::load().context("Failed to load bookmarks")?;
+        let status_error = config_warn.or(bm_warn);
         let reader = BookReader::new(colors);
 
         let (books_dir, initial_file) = match target {
@@ -161,6 +163,7 @@ impl App {
             mode: Mode::FileList,
             bookmarks,
             books_dir,
+            status_error,
         };
 
         if let Some(file_path) = initial_file {
@@ -168,11 +171,12 @@ impl App {
                 app.list_state.select(Some(pos));
             }
             let prefs = app.layout_prefs();
-            if app
+            match app
                 .reader
                 .load_epub(&file_path, &app.bookmarks, app.colors, prefs)
             {
-                app.mode = Mode::Content;
+                Ok(()) => app.mode = Mode::Content,
+                Err(err) => app.status_error = Some(err),
             }
         }
 
@@ -212,17 +216,24 @@ impl App {
 }
 
 fn main() -> Result<()> {
-    let app_config = AppConfig::load_or_create()?;
+    if let Ok(bm_path) = Bookmarks::default_path()
+        && let Some(dir) = bm_path.parent()
+        && let Ok(log_file) = File::create(dir.join("baca.log"))
+    {
+        FileLogger::init(LevelFilter::Info, log_file);
+    }
+
+    if let Err(e) = run() {
+        log::error!("Fatal error: {e:#}");
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn run() -> Result<()> {
+    let (app_config, config_warn) = AppConfig::load_or_create()?;
     let target = parse_launch_target(&app_config)?;
-
-    let log_path = Bookmarks::default_path()?
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("baca.log");
-
-    FileLogger::init(LevelFilter::Info, File::create(log_path)?);
-
-    let mut app = App::new(app_config, target)?;
+    let mut app = App::new(app_config, target, config_warn)?;
 
     let res = ratatui::run(|terminal| {
         let _mouse_guard = MouseCaptureGuard::new()?;
@@ -277,47 +288,52 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
             Some(Event::Resize(_, _)) => {
                 needs_redraw = true;
             }
-            Some(Event::Mouse(mouse)) => match mouse.kind {
-                MouseEventKind::ScrollDown => {
-                    needs_redraw = true;
-                    match app.mode {
-                        Mode::FileList => {
-                            if !app.epub_files.is_empty() {
-                                let next = match app.list_state.selected() {
-                                    Some(i) => (i + 1).min(app.epub_files.len() - 1),
-                                    None => 0,
-                                };
-                                app.list_state.select(Some(next));
+            Some(Event::Mouse(mouse)) => {
+                app.status_error = None;
+                match mouse.kind {
+                    MouseEventKind::ScrollDown => {
+                        needs_redraw = true;
+                        match app.mode {
+                            Mode::FileList => {
+                                if !app.epub_files.is_empty() {
+                                    let next = match app.list_state.selected() {
+                                        Some(i) => (i + 1).min(app.epub_files.len() - 1),
+                                        None => 0,
+                                    };
+                                    app.list_state.select(Some(next));
+                                }
+                            }
+                            Mode::GlobalSearch => {
+                                app.reader.global_search_next();
+                            }
+                            Mode::Content | Mode::SearchInput => {
+                                app.reader.scroll_by(3, &mut app.bookmarks);
                             }
                         }
-                        Mode::GlobalSearch => {
-                            app.reader.global_search_next();
-                        }
-                        Mode::Content | Mode::SearchInput => {
-                            app.reader.scroll_by(3, &mut app.bookmarks);
-                        }
                     }
-                }
-                MouseEventKind::ScrollUp => {
-                    needs_redraw = true;
-                    match app.mode {
-                        Mode::FileList => {
-                            if !app.epub_files.is_empty() {
-                                let prev = app.list_state.selected().unwrap_or(0).saturating_sub(1);
-                                app.list_state.select(Some(prev));
+                    MouseEventKind::ScrollUp => {
+                        needs_redraw = true;
+                        match app.mode {
+                            Mode::FileList => {
+                                if !app.epub_files.is_empty() {
+                                    let prev =
+                                        app.list_state.selected().unwrap_or(0).saturating_sub(1);
+                                    app.list_state.select(Some(prev));
+                                }
+                            }
+                            Mode::GlobalSearch => {
+                                app.reader.global_search_prev();
+                            }
+                            Mode::Content | Mode::SearchInput => {
+                                app.reader.scroll_by(-3, &mut app.bookmarks);
                             }
                         }
-                        Mode::GlobalSearch => {
-                            app.reader.global_search_prev();
-                        }
-                        Mode::Content | Mode::SearchInput => {
-                            app.reader.scroll_by(-3, &mut app.bookmarks);
-                        }
                     }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             Some(Event::Key(key)) if key.kind == KeyEventKind::Press => {
+                app.status_error = None;
                 needs_redraw = true;
                 let prefs = app.layout_prefs();
 
@@ -553,11 +569,12 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             && let Some(path) = app.epub_files.get(idx).cloned()
                         {
                             app.bookmarks.flush();
-                            if app
+                            match app
                                 .reader
                                 .load_epub(&path, &app.bookmarks, app.colors, prefs)
                             {
-                                app.mode = Mode::Content;
+                                Ok(()) => app.mode = Mode::Content,
+                                Err(err) => app.status_error = Some(err),
                             }
                         }
                     }

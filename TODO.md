@@ -89,11 +89,11 @@
   - [ ] Split view
 
 ## Technical Improvements
-- [ ] Error handling
+- [x] Error handling
   - [x] Better error messages
   - [x] Recovery options
   - [x] Info logging
-  - [ ] Error logging
+  - [x] Error logging
 - [x] Performance
   - [x] Faster chapter loading
   - [x] Memory optimization

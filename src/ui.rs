@@ -277,6 +277,22 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         return;
     }
 
+    if let Some(ref err) = app.status_error {
+        let bar = Line::from(vec![
+            Span::styled(
+                " ERROR ",
+                Style::default().bg(colors.error).fg(colors.bg).bold(),
+            ),
+            Span::styled(
+                format!(" {err}"),
+                Style::default().bg(colors.status_bg).fg(colors.error),
+            ),
+        ]);
+        let status = Paragraph::new(bar).style(Style::default().bg(colors.status_bg));
+        f.render_widget(status, area);
+        return;
+    }
+
     let theme_badge = format!(" [{}] ", app.config.theme.label());
 
     let search_badge = if app.reader.search_query.is_empty() {
