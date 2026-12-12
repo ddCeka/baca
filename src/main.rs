@@ -7,13 +7,15 @@ mod ui;
 
 use std::{
     fs::{self, File},
-    io::stdout,
+    io::{Write, stdout},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::Duration,
 };
 
 use anyhow::{Context, Result};
-use log::info;
+use jiff::Timestamp;
+use log::{LevelFilter, Log, Metadata, Record, info};
 use ratatui::{
     DefaultTerminal,
     crossterm::{
@@ -25,12 +27,54 @@ use ratatui::{
     },
     widgets::ListState,
 };
-use simplelog::{Config, LevelFilter, WriteLogger};
 
 use crate::bookmark::Bookmarks;
 use crate::config::{AppConfig, LaunchTarget, parse_launch_target, scan_epubs};
 use crate::reader::{BookReader, LayoutPrefs};
 use crate::theme::ThemeColors;
+
+struct FileLogger {
+    file: Mutex<File>,
+    level: LevelFilter,
+}
+
+impl FileLogger {
+    fn init(level: LevelFilter, file: File) {
+        let logger = Box::leak(Box::new(Self {
+            file: Mutex::new(file),
+            level,
+        }));
+        if log::set_logger(logger).is_ok() {
+            log::set_max_level(level);
+        }
+    }
+}
+
+impl Log for FileLogger {
+    fn enabled(&self, metadata: &Metadata) -> bool {
+        metadata.level() <= self.level
+    }
+
+    fn log(&self, record: &Record) {
+        if self.enabled(record.metadata()) {
+            if let Ok(mut file) = self.file.lock() {
+                let _ = writeln!(
+                    file,
+                    "{} [{}] {}",
+                    Timestamp::now(),
+                    record.level(),
+                    record.args()
+                );
+            }
+        }
+    }
+
+    fn flush(&self) {
+        if let Ok(mut file) = self.file.lock() {
+            let _ = file.flush();
+        }
+    }
+}
 
 struct MouseCaptureGuard;
 
@@ -176,11 +220,7 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| Path::new("."))
         .join("baca.log");
 
-    let _ = WriteLogger::init(
-        LevelFilter::Info,
-        Config::default(),
-        File::create(log_path)?,
-    );
+    FileLogger::init(LevelFilter::Info, File::create(log_path)?);
 
     let mut app = App::new(app_config, target)?;
 
