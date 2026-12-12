@@ -694,7 +694,7 @@ fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
             .collect()
     };
 
-    let sort_label = app.book_sort.label();
+    let sort_label = app.config.book_sort.label();
     let title = if app.book_filter.is_empty() {
         format!(" Books [{}] ({}) ", sort_label, app.books_dir.display())
     } else {

@@ -7,9 +7,9 @@ use std::{
 use ratatui::{Terminal, backend::TestBackend, widgets::ListState};
 
 use baca::{
-    App, BookSort, Mode,
+    App, Mode,
     bookmark::Bookmarks,
-    config::{AppConfig, scan_epubs},
+    config::{AppConfig, BookSort, scan_epubs},
     reader::BookReader,
     theme::ThemePreset,
     ui,
@@ -35,6 +35,7 @@ fn mock_app(dir: PathBuf) -> App {
         line_spacing: false,
         justified: false,
         wpm: 200,
+        book_sort: BookSort::default(),
     };
     let colors = config.active_colors();
     let sample = dir.join("sample.epub");
@@ -44,7 +45,6 @@ fn mock_app(dir: PathBuf) -> App {
         epub_files: vec![sample.clone()],
         visible_books: vec![sample],
         book_filter: String::new(),
-        book_sort: BookSort::default(),
         list_state: ListState::default(),
         reader: BookReader::new(colors),
         mode: Mode::FileList,
@@ -153,14 +153,14 @@ fn test_book_list_filtering_and_sorting() {
     );
 
     app.cycle_book_sort();
-    assert_eq!(app.book_sort, BookSort::NameAsc);
+    assert_eq!(app.config.book_sort, BookSort::NameAsc);
     assert_eq!(
         app.visible_books,
         vec![alpha.clone(), beta.clone(), dune.clone()]
     );
 
     app.cycle_book_sort();
-    assert_eq!(app.book_sort, BookSort::NameDesc);
+    assert_eq!(app.config.book_sort, BookSort::NameDesc);
     assert_eq!(
         app.visible_books,
         vec![dune.clone(), beta.clone(), alpha.clone()]

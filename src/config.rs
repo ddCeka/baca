@@ -28,6 +28,35 @@ fn default_wpm() -> u16 {
     200
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BookSort {
+    #[default]
+    RecentFirst,
+    NameAsc,
+    NameDesc,
+}
+
+impl BookSort {
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            Self::RecentFirst => Self::NameAsc,
+            Self::NameAsc => Self::NameDesc,
+            Self::NameDesc => Self::RecentFirst,
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RecentFirst => "Recent",
+            Self::NameAsc => "A-Z",
+            Self::NameDesc => "Z-A",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub books_dir: PathBuf,
@@ -45,6 +74,8 @@ pub struct AppConfig {
     pub justified: bool,
     #[serde(default = "default_wpm")]
     pub wpm: u16,
+    #[serde(default)]
+    pub book_sort: BookSort,
 }
 
 impl AppConfig {
@@ -106,6 +137,7 @@ impl AppConfig {
             line_spacing: false,
             justified: false,
             wpm: default_wpm(),
+            book_sort: BookSort::default(),
         })
     }
 
@@ -136,6 +168,12 @@ impl AppConfig {
         self.theme = self.theme.next(self.custom_palette.is_some());
         self.persist();
         self.active_colors()
+    }
+
+    pub fn cycle_book_sort(&mut self) -> BookSort {
+        self.book_sort = self.book_sort.next();
+        self.persist();
+        self.book_sort
     }
 
     pub fn cycle_paragraph_spacing(&mut self) -> u8 {

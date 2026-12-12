@@ -15,7 +15,7 @@ use log::info;
 use ratatui::widgets::ListState;
 
 use crate::bookmark::Bookmarks;
-use crate::config::{AppConfig, LaunchTarget, scan_epubs};
+use crate::config::{AppConfig, BookSort, LaunchTarget, scan_epubs};
 use crate::reader::{BookReader, LayoutPrefs};
 use crate::theme::ThemeColors;
 
@@ -29,41 +29,12 @@ pub enum Mode {
     Toc,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BookSort {
-    #[default]
-    RecentFirst,
-    NameAsc,
-    NameDesc,
-}
-
-impl BookSort {
-    #[must_use]
-    pub fn next(self) -> Self {
-        match self {
-            Self::RecentFirst => Self::NameAsc,
-            Self::NameAsc => Self::NameDesc,
-            Self::NameDesc => Self::RecentFirst,
-        }
-    }
-
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::RecentFirst => "Recent",
-            Self::NameAsc => "A-Z",
-            Self::NameDesc => "Z-A",
-        }
-    }
-}
-
 pub struct App {
     pub config: AppConfig,
     pub colors: ThemeColors,
     pub epub_files: Vec<PathBuf>,
     pub visible_books: Vec<PathBuf>,
     pub book_filter: String,
-    pub book_sort: BookSort,
     pub list_state: ListState,
     pub reader: BookReader,
     pub mode: Mode,
@@ -120,7 +91,6 @@ impl App {
             epub_files,
             visible_books: Vec::new(),
             book_filter: String::new(),
-            book_sort: BookSort::default(),
             list_state: ListState::default(),
             reader,
             mode: Mode::FileList,
@@ -169,7 +139,7 @@ impl App {
             .cloned()
             .collect();
 
-        match self.book_sort {
+        match self.config.book_sort {
             BookSort::NameAsc => {
                 filtered.sort_by_key(|p| {
                     p.file_stem()
@@ -241,7 +211,7 @@ impl App {
     }
 
     pub fn cycle_book_sort(&mut self) {
-        self.book_sort = self.book_sort.next();
+        self.config.cycle_book_sort();
         self.rebuild_visible_books(None);
     }
 
