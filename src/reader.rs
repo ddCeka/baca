@@ -11,7 +11,7 @@ use anyhow::Result;
 use epub::doc::EpubDoc;
 use log::{debug, error, info};
 use ratatui::{
-    style::{Style, Stylize},
+    style::Style,
     text::{Line, Span},
     widgets::ListState,
 };
