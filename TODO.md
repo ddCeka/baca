@@ -42,14 +42,14 @@
   - [x] Reading time estimate
   - [x] Reading speed (words per minute)
   - [x] Time spent reading
-- [ ] Book navigation
+- [x] Book navigation
   - [x] Previous/next book in list
   - [x] Book list with last read time
   - [x] Tab switching between list and content
-  - [ ] Book list sorting (by name, date, progress)
-  - [ ] Recent books list
-  - [ ] Quick book switching (without going to list)
-  - [ ] Book list filtering/search
+  - [x] Book list sorting (by name, date, progress)
+  - [x] Recent books list
+  - [x] Quick book switching (without going to list)
+  - [x] Book list filtering/search
 
 ## Book Management
 - [ ] Reading progress

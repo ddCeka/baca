@@ -6,8 +6,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 
-use crate::reader::BookReader;
-use crate::{App, Mode};
+use crate::{App, Mode, reader::BookReader};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let colors = app.colors;
@@ -22,7 +21,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         .split(area);
 
     let content_area = match app.mode {
-        Mode::FileList => {
+        Mode::FileList | Mode::FileFilter => {
             if chunks[0].width >= 80 {
                 let cols = Layout::default()
                     .direction(Direction::Horizontal)
@@ -220,7 +219,6 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn render_toc_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let colors = app.colors;
-    let wpm = app.config.wpm;
     let percent_x = if area.width < 70 { 92 } else { 72 };
     let percent_y = if area.height < 20 { 85 } else { 75 };
     let popup_area = centered_rect(percent_x, percent_y, area);
@@ -280,7 +278,7 @@ fn render_toc_modal(f: &mut Frame, app: &mut App, area: Rect) {
                     format!(
                         "  (Part {} • ~{})",
                         item.chapter + 1,
-                        BookReader::format_reading_time(words, wpm)
+                        BookReader::format_reading_time(words, app.config.wpm)
                     )
                 } else {
                     format!("  (Part {})", item.chapter + 1)
@@ -308,6 +306,31 @@ fn render_toc_modal(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let colors = app.colors;
+
+    if app.mode == Mode::FileFilter {
+        let count_info = format!(" ({}/{})", app.visible_books.len(), app.epub_files.len());
+        let bar = Line::from(vec![
+            Span::styled(
+                " / FILTER ",
+                Style::default().bg(colors.search_bg).fg(colors.bg).bold(),
+            ),
+            Span::styled(
+                format!(" {}█", app.book_filter),
+                Style::default().bg(colors.status_bg).fg(colors.fg_bright),
+            ),
+            Span::styled(
+                count_info,
+                Style::default().bg(colors.status_bg).fg(colors.search_bg),
+            ),
+            Span::styled(
+                "  [Enter: Keep | Esc: Clear]",
+                Style::default().bg(colors.status_bg).fg(colors.muted),
+            ),
+        ]);
+        let status = Paragraph::new(bar).style(Style::default().bg(colors.status_bg));
+        f.render_widget(status, area);
+        return;
+    }
 
     if app.mode == Mode::GlobalSearch {
         let bar = Line::from(vec![
@@ -404,7 +427,18 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
 
     let theme_badge = format!(" [{}] ", app.config.theme.label());
 
-    let search_badge = if app.reader.search_query.is_empty() {
+    let search_badge = if matches!(app.mode, Mode::FileList | Mode::FileFilter) {
+        if app.book_filter.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " [/{}: {}/{}] ",
+                app.book_filter,
+                app.visible_books.len(),
+                app.epub_files.len()
+            )
+        }
+    } else if app.reader.search_query.is_empty() {
         String::new()
     } else if app.reader.search_matches.is_empty() {
         format!(" [/{}: 0] ", app.reader.search_query)
@@ -421,10 +455,16 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let narrow = area.width < 65;
     let help_text = match app.mode {
         Mode::FileList => {
-            if narrow {
-                "↑↓:Move Enter:Open t:Theme q:Quit"
+            if !app.book_filter.is_empty() {
+                if narrow {
+                    "/:Flt Esc:Clr o:Sort Enter:Open"
+                } else {
+                    "/: Filter | Esc: Clear | o: Sort | Enter: Open | t: Theme | q: Quit"
+                }
+            } else if narrow {
+                "/:Flt o:Sort Enter:Open t:Theme q:Quit"
             } else {
-                "↑/↓: Move | Enter: Open | t: Theme | r: Refresh | q: Quit"
+                "/: Filter | o: Sort | Enter: Open | t: Theme | r: Refresh | q: Quit"
             }
         }
         Mode::Content => {
@@ -437,11 +477,11 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
             } else if narrow {
                 "/:Find ?:All T:TOC ↑↓:Scrl ←→:Ch b:List"
             } else {
-                "/: Search | ?: All | T: TOC | ↑/↓: Scroll | ←/→: Chap | +/-: Sz | b: Books"
+                "/: Search | ?: All | T: TOC | ↑/↓: Scroll | ←/→: Chap | w/W: WPM | b: Books"
             }
         }
         Mode::Toc => "T: TOC",
-        Mode::SearchInput | Mode::GlobalSearch => "",
+        Mode::FileFilter | Mode::SearchInput | Mode::GlobalSearch => "",
     };
 
     let mut spans = vec![Span::styled(
@@ -471,7 +511,6 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
 fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
     let colors = app.colors;
     let prefs = app.layout_prefs();
-    let wpm = app.config.wpm;
 
     let outer_block = Block::default()
         .borders(Borders::ALL)
@@ -490,14 +529,17 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
             .chapter_progress(target_width, visible_height, prefs);
 
         let (chap_words, book_words) = app.reader.remaining_words();
-        let time_str = if book_words > 0 {
-            let chap_time = BookReader::format_reading_time(chap_words, wpm);
-            if app.reader.is_indexing() {
-                format!(" | ~{chap_time} left")
-            } else {
-                let book_time = BookReader::format_reading_time(book_words, wpm);
-                format!(" | ~{chap_time} left ({book_time} book)")
-            }
+        let time_info = if book_words > chap_words {
+            format!(
+                " | ~{} left ({} book)",
+                BookReader::format_reading_time(chap_words, app.config.wpm),
+                BookReader::format_reading_time(book_words, app.config.wpm)
+            )
+        } else if chap_words > 0 {
+            format!(
+                " | ~{} left",
+                BookReader::format_reading_time(chap_words, app.config.wpm)
+            )
         } else {
             String::new()
         };
@@ -530,7 +572,7 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
             app.reader.current_chapter + 1,
             app.reader.total_chapters,
             progress,
-            time_str,
+            time_info,
             badge_str
         )
     } else if app.reader.debug_mode && app.reader.is_loaded() {
@@ -617,8 +659,13 @@ fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
             format!("No .epub files in {}", app.books_dir.display()),
             Style::default().fg(colors.muted),
         ))]
+    } else if app.visible_books.is_empty() {
+        vec![ListItem::new(Span::styled(
+            format!("No books match '{}'", app.book_filter),
+            Style::default().fg(colors.muted),
+        ))]
     } else {
-        app.epub_files
+        app.visible_books
             .iter()
             .map(|file| {
                 let key = file.to_string_lossy();
@@ -647,7 +694,19 @@ fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
             .collect()
     };
 
-    let title = format!(" Books ({}) ", app.books_dir.display());
+    let sort_label = app.book_sort.label();
+    let title = if app.book_filter.is_empty() {
+        format!(" Books [{}] ({}) ", sort_label, app.books_dir.display())
+    } else {
+        format!(
+            " Books [{}] [/{}: {}/{}] ",
+            sort_label,
+            app.book_filter,
+            app.visible_books.len(),
+            app.epub_files.len()
+        )
+    };
+
     let list = List::new(items)
         .block(
             Block::default()

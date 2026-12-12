@@ -22,16 +22,48 @@ use crate::theme::ThemeColors;
 #[derive(PartialEq, Clone, Copy)]
 pub enum Mode {
     FileList,
+    FileFilter,
     Content,
     SearchInput,
     GlobalSearch,
     Toc,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookSort {
+    #[default]
+    RecentFirst,
+    NameAsc,
+    NameDesc,
+}
+
+impl BookSort {
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            Self::RecentFirst => Self::NameAsc,
+            Self::NameAsc => Self::NameDesc,
+            Self::NameDesc => Self::RecentFirst,
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RecentFirst => "Recent",
+            Self::NameAsc => "A-Z",
+            Self::NameDesc => "Z-A",
+        }
+    }
+}
+
 pub struct App {
     pub config: AppConfig,
     pub colors: ThemeColors,
     pub epub_files: Vec<PathBuf>,
+    pub visible_books: Vec<PathBuf>,
+    pub book_filter: String,
+    pub book_sort: BookSort,
     pub list_state: ListState,
     pub reader: BookReader,
     pub mode: Mode,
@@ -82,16 +114,14 @@ impl App {
             }
         }
 
-        let mut list_state = ListState::default();
-        if !epub_files.is_empty() {
-            list_state.select(Some(0));
-        }
-
         let mut app = Self {
             config,
             colors,
             epub_files,
-            list_state,
+            visible_books: Vec::new(),
+            book_filter: String::new(),
+            book_sort: BookSort::default(),
+            list_state: ListState::default(),
             reader,
             mode: Mode::FileList,
             bookmarks,
@@ -99,10 +129,9 @@ impl App {
             status_error,
         };
 
+        app.rebuild_visible_books(initial_file.as_deref());
+
         if let Some(file_path) = initial_file {
-            if let Some(pos) = app.epub_files.iter().position(|p| p == &file_path) {
-                app.list_state.select(Some(pos));
-            }
             let prefs = app.layout_prefs();
             match app
                 .reader
@@ -114,6 +143,118 @@ impl App {
         }
 
         Ok(app)
+    }
+
+    pub fn rebuild_visible_books(&mut self, preserve_path: Option<&Path>) {
+        let target_path = preserve_path.map(Path::to_path_buf).or_else(|| {
+            self.list_state
+                .selected()
+                .and_then(|idx| self.visible_books.get(idx).cloned())
+        });
+
+        let query = self.book_filter.trim().to_lowercase();
+        let mut filtered: Vec<PathBuf> = self
+            .epub_files
+            .iter()
+            .filter(|path| {
+                if query.is_empty() {
+                    return true;
+                }
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .cloned()
+            .collect();
+
+        match self.book_sort {
+            BookSort::NameAsc => {
+                filtered.sort_by_key(|p| {
+                    p.file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase()
+                });
+            }
+            BookSort::NameDesc => {
+                filtered.sort_by(|a, b| {
+                    let a_name = a
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase();
+                    let b_name = b
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase();
+                    b_name.cmp(&a_name)
+                });
+            }
+            BookSort::RecentFirst => {
+                filtered.sort_by(|a, b| {
+                    let a_key = a.to_string_lossy();
+                    let b_key = b.to_string_lossy();
+                    let a_ts = self.bookmarks.get_bookmark(&a_key).map(|bm| bm.last_read);
+                    let b_ts = self.bookmarks.get_bookmark(&b_key).map(|bm| bm.last_read);
+
+                    match (a_ts, b_ts) {
+                        (Some(ta), Some(tb)) => tb.cmp(&ta),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => {
+                            let a_name = a
+                                .file_stem()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .to_lowercase();
+                            let b_name = b
+                                .file_stem()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .to_lowercase();
+                            a_name.cmp(&b_name)
+                        }
+                    }
+                });
+            }
+        }
+
+        self.visible_books = filtered;
+
+        if self.visible_books.is_empty() {
+            self.list_state.select(None);
+        } else if let Some(ref wanted) = target_path
+            && let Some(pos) = self.visible_books.iter().position(|p| p == wanted)
+        {
+            self.list_state.select(Some(pos));
+        } else {
+            let clamped = self
+                .list_state
+                .selected()
+                .unwrap_or(0)
+                .min(self.visible_books.len() - 1);
+            self.list_state.select(Some(clamped));
+        }
+    }
+
+    pub fn cycle_book_sort(&mut self) {
+        self.book_sort = self.book_sort.next();
+        self.rebuild_visible_books(None);
+    }
+
+    pub fn set_book_filter(&mut self, filter: String) {
+        self.book_filter = filter;
+        self.rebuild_visible_books(None);
+    }
+
+    pub fn clear_book_filter(&mut self) {
+        if !self.book_filter.is_empty() {
+            self.book_filter.clear();
+            self.rebuild_visible_books(None);
+        }
     }
 
     #[must_use]
@@ -128,11 +269,7 @@ impl App {
 
     pub fn refresh_books(&mut self) {
         self.epub_files = scan_epubs(&self.books_dir);
-        if self.epub_files.is_empty() {
-            self.list_state.select(None);
-        } else if self.list_state.selected().is_none() {
-            self.list_state.select(Some(0));
-        }
+        self.rebuild_visible_books(None);
     }
 
     pub fn apply_pref_change<F: FnOnce(&mut AppConfig)>(&mut self, f: F) {

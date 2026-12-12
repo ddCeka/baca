@@ -7,7 +7,7 @@ use std::{
 use ratatui::{Terminal, backend::TestBackend, widgets::ListState};
 
 use baca::{
-    App, Mode,
+    App, BookSort, Mode,
     bookmark::Bookmarks,
     config::{AppConfig, scan_epubs},
     reader::BookReader,
@@ -37,10 +37,14 @@ fn mock_app(dir: PathBuf) -> App {
         wpm: 200,
     };
     let colors = config.active_colors();
+    let sample = dir.join("sample.epub");
     App {
         config,
         colors,
-        epub_files: vec![dir.join("sample.epub")],
+        epub_files: vec![sample.clone()],
+        visible_books: vec![sample],
+        book_filter: String::new(),
+        book_sort: BookSort::default(),
         list_state: ListState::default(),
         reader: BookReader::new(colors),
         mode: Mode::FileList,
@@ -61,6 +65,7 @@ fn test_ui_renders_desktop_and_narrow_viewports_without_panic() {
 
         for mode in [
             Mode::FileList,
+            Mode::FileFilter,
             Mode::Content,
             Mode::SearchInput,
             Mode::GlobalSearch,
@@ -125,6 +130,47 @@ fn test_scan_epubs_and_invalid_epub_error() {
         .reader
         .load_epub(&valid_ext, &app.bookmarks, app.colors, prefs);
     assert!(res.is_err());
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_book_list_filtering_and_sorting() {
+    let dir = temp_test_dir("filter_sort");
+    let alpha = dir.join("Alpha.epub");
+    let beta = dir.join("Beta.epub");
+    let dune = dir.join("Dune.epub");
+
+    let mut app = mock_app(dir.clone());
+    app.epub_files = vec![alpha.clone(), beta.clone(), dune.clone()];
+    app.bookmarks
+        .update_bookmark(&beta.to_string_lossy(), 1, 0, 0);
+
+    app.rebuild_visible_books(None);
+    assert_eq!(
+        app.visible_books,
+        vec![beta.clone(), alpha.clone(), dune.clone()]
+    );
+
+    app.cycle_book_sort();
+    assert_eq!(app.book_sort, BookSort::NameAsc);
+    assert_eq!(
+        app.visible_books,
+        vec![alpha.clone(), beta.clone(), dune.clone()]
+    );
+
+    app.cycle_book_sort();
+    assert_eq!(app.book_sort, BookSort::NameDesc);
+    assert_eq!(
+        app.visible_books,
+        vec![dune.clone(), beta.clone(), alpha.clone()]
+    );
+
+    app.set_book_filter("du".to_string());
+    assert_eq!(app.visible_books, vec![dune]);
+
+    app.clear_book_filter();
+    assert_eq!(app.visible_books.len(), 3);
 
     let _ = fs::remove_dir_all(dir);
 }

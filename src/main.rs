@@ -110,6 +110,17 @@ fn run() -> Result<()> {
     res
 }
 
+fn switch_to_file_list(app: &mut App) {
+    app.bookmarks.flush();
+    let current = app
+        .reader
+        .current_file
+        .as_ref()
+        .map(std::path::PathBuf::from);
+    app.rebuild_visible_books(current.as_deref());
+    app.mode = Mode::FileList;
+}
+
 fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     let flush_delay = Duration::from_millis(500);
     let index_poll_interval = Duration::from_millis(120);
@@ -161,10 +172,10 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                     MouseEventKind::ScrollDown => {
                         needs_redraw = true;
                         match app.mode {
-                            Mode::FileList => {
-                                if !app.epub_files.is_empty() {
+                            Mode::FileList | Mode::FileFilter => {
+                                if !app.visible_books.is_empty() {
                                     let next = match app.list_state.selected() {
-                                        Some(i) => (i + 1).min(app.epub_files.len() - 1),
+                                        Some(i) => (i + 1).min(app.visible_books.len() - 1),
                                         None => 0,
                                     };
                                     app.list_state.select(Some(next));
@@ -184,8 +195,8 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                     MouseEventKind::ScrollUp => {
                         needs_redraw = true;
                         match app.mode {
-                            Mode::FileList => {
-                                if !app.epub_files.is_empty() {
+                            Mode::FileList | Mode::FileFilter => {
+                                if !app.visible_books.is_empty() {
                                     let prev =
                                         app.list_state.selected().unwrap_or(0).saturating_sub(1);
                                     app.list_state.select(Some(prev));
@@ -226,6 +237,48 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                 app.status_error = None;
                 needs_redraw = true;
                 let prefs = app.layout_prefs();
+
+                if app.mode == Mode::FileFilter {
+                    match key.code {
+                        KeyCode::Esc => {
+                            app.clear_book_filter();
+                            app.mode = Mode::FileList;
+                        }
+                        KeyCode::Enter => {
+                            app.mode = Mode::FileList;
+                        }
+                        KeyCode::Down => {
+                            if !app.visible_books.is_empty() {
+                                let next = match app.list_state.selected() {
+                                    Some(i) => (i + 1).min(app.visible_books.len() - 1),
+                                    None => 0,
+                                };
+                                app.list_state.select(Some(next));
+                            }
+                        }
+                        KeyCode::Up => {
+                            if !app.visible_books.is_empty() {
+                                let prev = app.list_state.selected().unwrap_or(0).saturating_sub(1);
+                                app.list_state.select(Some(prev));
+                            }
+                        }
+                        KeyCode::Backspace => {
+                            let mut q = std::mem::take(&mut app.book_filter);
+                            q.pop();
+                            app.set_book_filter(q);
+                        }
+                        KeyCode::Char(c)
+                            if !key.modifiers.contains(KeyModifiers::CONTROL)
+                                && !key.modifiers.contains(KeyModifiers::ALT) =>
+                        {
+                            let mut q = std::mem::take(&mut app.book_filter);
+                            q.push(c);
+                            app.set_book_filter(q);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
 
                 if app.mode == Mode::SearchInput {
                     match key.code {
@@ -347,6 +400,9 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                         return Ok(());
                     }
                     KeyCode::Char('t') => app.cycle_theme(),
+                    KeyCode::Char('o') if app.mode == Mode::FileList => {
+                        app.cycle_book_sort();
+                    }
                     KeyCode::Char('T') => {
                         if app.mode == Mode::Content && app.reader.is_loaded() {
                             app.reader.open_toc();
@@ -354,7 +410,9 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                         }
                     }
                     KeyCode::Char('/') => {
-                        if app.mode == Mode::Content && app.reader.is_loaded() {
+                        if app.mode == Mode::FileList {
+                            app.mode = Mode::FileFilter;
+                        } else if app.mode == Mode::Content && app.reader.is_loaded() {
                             app.mode = Mode::SearchInput;
                         }
                     }
@@ -387,9 +445,9 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                     }
                     KeyCode::Char('j') | KeyCode::Down => {
                         if app.mode == Mode::FileList {
-                            if !app.epub_files.is_empty() {
+                            if !app.visible_books.is_empty() {
                                 let next = match app.list_state.selected() {
-                                    Some(i) => (i + 1).min(app.epub_files.len() - 1),
+                                    Some(i) => (i + 1).min(app.visible_books.len() - 1),
                                     None => 0,
                                 };
                                 app.list_state.select(Some(next));
@@ -400,7 +458,7 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                     }
                     KeyCode::Char('k') | KeyCode::Up => {
                         if app.mode == Mode::FileList {
-                            if !app.epub_files.is_empty() {
+                            if !app.visible_books.is_empty() {
                                 let prev = app.list_state.selected().unwrap_or(0).saturating_sub(1);
                                 app.list_state.select(Some(prev));
                             }
@@ -450,6 +508,12 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                                 .reset_font_scale(&mut app.bookmarks, app.colors, prefs);
                         }
                     }
+                    KeyCode::Char('w') if app.mode == Mode::Content => {
+                        app.config.adjust_wpm(25);
+                    }
+                    KeyCode::Char('W') if app.mode == Mode::Content => {
+                        app.config.adjust_wpm(-25);
+                    }
                     KeyCode::Char('a') => {
                         if app.mode == Mode::Content {
                             app.apply_pref_change(|c| {
@@ -485,20 +549,10 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             });
                         }
                     }
-                    KeyCode::Char('w') if app.mode == Mode::Content => {
-                        app.apply_pref_change(|c| {
-                            c.adjust_wpm(25);
-                        });
-                    }
-                    KeyCode::Char('W') if app.mode == Mode::Content => {
-                        app.apply_pref_change(|c| {
-                            c.adjust_wpm(-25);
-                        });
-                    }
                     KeyCode::Enter => {
                         if app.mode == Mode::FileList
                             && let Some(idx) = app.list_state.selected()
-                            && let Some(path) = app.epub_files.get(idx).cloned()
+                            && let Some(path) = app.visible_books.get(idx).cloned()
                         {
                             app.bookmarks.flush();
                             match app
@@ -511,40 +565,22 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                         }
                     }
                     KeyCode::Esc => {
-                        if app.mode == Mode::Content && !app.reader.search_query.is_empty() {
+                        if app.mode == Mode::FileList && !app.book_filter.is_empty() {
+                            app.clear_book_filter();
+                        } else if app.mode == Mode::Content && !app.reader.search_query.is_empty() {
                             app.reader.clear_search(app.colors, prefs);
                         } else if app.mode == Mode::Content {
-                            app.bookmarks.flush();
-                            if let Some(ref current_file) = app.reader.current_file
-                                && let Some(pos) = app
-                                    .epub_files
-                                    .iter()
-                                    .position(|f| f.to_string_lossy() == *current_file)
-                            {
-                                app.list_state.select(Some(pos));
-                            }
-                            app.mode = Mode::FileList;
+                            switch_to_file_list(app);
                         }
                     }
                     KeyCode::Tab | KeyCode::Char('b') => {
-                        app.mode = if app.mode == Mode::FileList {
+                        if app.mode == Mode::FileList {
                             if app.reader.is_loaded() {
-                                Mode::Content
-                            } else {
-                                Mode::FileList
+                                app.mode = Mode::Content;
                             }
                         } else {
-                            app.bookmarks.flush();
-                            if let Some(ref current_file) = app.reader.current_file
-                                && let Some(pos) = app
-                                    .epub_files
-                                    .iter()
-                                    .position(|f| f.to_string_lossy() == *current_file)
-                            {
-                                app.list_state.select(Some(pos));
-                            }
-                            Mode::FileList
-                        };
+                            switch_to_file_list(app);
+                        }
                     }
                     KeyCode::Char('r') => {
                         if app.mode == Mode::FileList {
