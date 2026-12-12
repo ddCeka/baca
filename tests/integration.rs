@@ -63,6 +63,7 @@ fn test_ui_renders_desktop_and_narrow_viewports_without_panic() {
             Mode::Content,
             Mode::SearchInput,
             Mode::GlobalSearch,
+            Mode::Toc,
         ] {
             app.mode = mode;
             terminal.draw(|f| ui::draw(f, &mut app)).unwrap();

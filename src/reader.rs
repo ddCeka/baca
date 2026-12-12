@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use epub::doc::EpubDoc;
+use epub::doc::{EpubDoc, NavPoint};
 use log::{debug, error, info};
 use ratatui::{
     style::Style,
@@ -56,6 +56,13 @@ struct ChapterIndexResult {
     chapters: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TocItem {
+    pub label: String,
+    pub chapter: usize,
+    pub depth: usize,
+}
+
 pub struct BookReader {
     current_epub: Option<EpubDoc<BufReader<File>>>,
     pub current_file: Option<String>,
@@ -86,6 +93,9 @@ pub struct BookReader {
     pub global_search_query: String,
     pub global_search_matches: Vec<GlobalSearchMatch>,
     pub global_search_state: ListState,
+
+    pub toc_items: Vec<TocItem>,
+    pub toc_state: ListState,
 
     last_known_width: u16,
     last_known_height: usize,
@@ -125,6 +135,8 @@ impl BookReader {
             global_search_query: String::new(),
             global_search_matches: Vec::new(),
             global_search_state: ListState::default(),
+            toc_items: Vec::new(),
+            toc_state: ListState::default(),
             last_known_width: 0,
             last_known_height: 0,
         }
@@ -239,9 +251,10 @@ impl BookReader {
             Ok(mut doc) => {
                 self.cancel_background_indexer();
                 self.total_chapters = doc.get_num_chapters();
+                self.toc_items = Self::build_toc(&doc, self.total_chapters);
+                self.toc_state.select(None);
                 self.chapter_text_cache = vec![None; self.total_chapters];
                 self.all_chapters_indexed = false;
-                self.index_rx = None;
                 self.global_search_query.clear();
                 self.global_search_matches.clear();
                 self.global_search_state.select(None);
@@ -279,6 +292,130 @@ impl BookReader {
                 Err(format!("Failed to open '{name}': invalid EPUB"))
             }
         }
+    }
+
+    fn build_toc(doc: &EpubDoc<BufReader<File>>, total_chapters: usize) -> Vec<TocItem> {
+        let mut items = Vec::new();
+        Self::flatten_nav_points(doc, &doc.toc, 0, &mut items);
+
+        if items.is_empty() {
+            for idx in 0..total_chapters {
+                items.push(TocItem {
+                    label: format!("Part {}", idx + 1),
+                    chapter: idx,
+                    depth: 0,
+                });
+            }
+        }
+        items
+    }
+
+    fn flatten_nav_points(
+        doc: &EpubDoc<BufReader<File>>,
+        points: &[NavPoint],
+        depth: usize,
+        out: &mut Vec<TocItem>,
+    ) {
+        for point in points {
+            let label = point.label.trim();
+            if !label.is_empty()
+                && let Some(chapter) = Self::resolve_nav_chapter(doc, &point.content)
+            {
+                out.push(TocItem {
+                    label: label.to_string(),
+                    chapter,
+                    depth,
+                });
+            }
+            if !point.children.is_empty() {
+                Self::flatten_nav_points(doc, &point.children, depth + 1, out);
+            }
+        }
+    }
+
+    fn resolve_nav_chapter(doc: &EpubDoc<BufReader<File>>, content_path: &Path) -> Option<usize> {
+        let raw = content_path.to_string_lossy();
+        let no_anchor = raw.split('#').next().unwrap_or(&raw);
+        let trimmed = no_anchor.trim_start_matches(['.', '/']);
+        let clean_path = PathBuf::from(trimmed);
+
+        if let Some(chapter) = doc.resource_uri_to_chapter(&clean_path) {
+            return Some(chapter);
+        }
+
+        doc.spine.iter().position(|item| {
+            doc.resources
+                .get(&item.idref)
+                .is_some_and(|res| res.path.ends_with(&clean_path))
+        })
+    }
+
+    pub fn open_toc(&mut self) {
+        if self.toc_items.is_empty() {
+            return;
+        }
+        let initial = self
+            .toc_items
+            .iter()
+            .rposition(|item| item.chapter <= self.current_chapter)
+            .unwrap_or(0);
+        self.toc_state.select(Some(initial));
+    }
+
+    pub fn toc_next(&mut self) {
+        let len = self.toc_items.len();
+        if len == 0 {
+            return;
+        }
+        let next = match self.toc_state.selected() {
+            Some(i) => (i + 1) % len,
+            None => 0,
+        };
+        self.toc_state.select(Some(next));
+    }
+
+    pub fn toc_prev(&mut self) {
+        let len = self.toc_items.len();
+        if len == 0 {
+            return;
+        }
+        let prev = match self.toc_state.selected() {
+            Some(0) | None => len - 1,
+            Some(i) => i - 1,
+        };
+        self.toc_state.select(Some(prev));
+    }
+
+    pub fn jump_to_selected_toc(
+        &mut self,
+        bookmarks: &mut Bookmarks,
+        colors: ThemeColors,
+        prefs: LayoutPrefs,
+    ) -> bool {
+        let Some(selected_idx) = self.toc_state.selected() else {
+            return false;
+        };
+        let Some(target) = self.toc_items.get(selected_idx).cloned() else {
+            return false;
+        };
+
+        if target.chapter != self.current_chapter {
+            let Some(doc) = &mut self.current_epub else {
+                return false;
+            };
+            if !Self::seek_doc_chapter(doc, target.chapter) {
+                return false;
+            }
+            self.current_chapter = target.chapter;
+        }
+
+        self.scroll_offset = 0;
+        if self.debug_mode {
+            self.debug_mode = false;
+        }
+        self.update_content(colors, prefs);
+        self.save_bookmark(bookmarks);
+        true
     }
 
     fn seek_doc_chapter(doc: &mut EpubDoc<BufReader<File>>, target_chapter: usize) -> bool {

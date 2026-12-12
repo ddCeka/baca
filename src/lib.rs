@@ -25,6 +25,7 @@ pub enum Mode {
     Content,
     SearchInput,
     GlobalSearch,
+    Toc,
 }
 
 pub struct App {

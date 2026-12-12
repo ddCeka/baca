@@ -34,7 +34,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 None
             }
         }
-        Mode::Content | Mode::SearchInput | Mode::GlobalSearch => Some(chunks[0]),
+        Mode::Content | Mode::SearchInput | Mode::GlobalSearch | Mode::Toc => Some(chunks[0]),
     };
 
     if let Some(area) = content_area {
@@ -43,6 +43,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     if app.mode == Mode::GlobalSearch {
         render_global_search_modal(f, app, chunks[0]);
+    }
+
+    if app.mode == Mode::Toc {
+        render_toc_modal(f, app, chunks[0]);
     }
 
     render_status_bar(f, app, chunks[1]);
@@ -213,6 +217,80 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_stateful_widget(results_list, modal_chunks[1], &mut view_state);
 }
 
+fn render_toc_modal(f: &mut Frame, app: &mut App, area: Rect) {
+    let colors = app.colors;
+    let percent_x = if area.width < 70 { 92 } else { 72 };
+    let percent_y = if area.height < 20 { 85 } else { 75 };
+    let popup_area = centered_rect(percent_x, percent_y, area);
+
+    f.render_widget(Clear, popup_area);
+
+    let total = app.reader.toc_items.len();
+    let cur = app.reader.toc_state.selected().map_or(0, |i| i + 1);
+    let title = format!(" Table of Contents ({cur}/{total}) ");
+
+    let outer_block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(colors.accent_cyan))
+        .title(Span::styled(
+            title,
+            Style::default().fg(colors.title).bold(),
+        ))
+        .style(Style::default().bg(colors.bg).fg(colors.fg));
+
+    let visible_rows = outer_block.inner(popup_area).height as usize;
+
+    let mut view_state = ListState::default();
+    let items: Vec<ListItem> = if total == 0 {
+        vec![ListItem::new(Span::styled(
+            "No chapters available.",
+            Style::default().fg(colors.muted),
+        ))]
+    } else {
+        let selected = app.reader.toc_state.selected().unwrap_or(0).min(total - 1);
+        let window_size = visible_rows.max(1);
+        let half = window_size / 2;
+        let start = selected
+            .saturating_sub(half)
+            .min(total.saturating_sub(window_size));
+        let end = (start + window_size).min(total);
+        view_state.select(Some(selected - start));
+
+        app.reader.toc_items[start..end]
+            .iter()
+            .map(|item| {
+                let is_current = item.chapter == app.reader.current_chapter;
+                let indent = "  ".repeat(item.depth.min(4));
+                let marker = if is_current { "▸ " } else { "  " };
+                let label_style = if is_current {
+                    Style::default().fg(colors.accent_green).bold()
+                } else {
+                    Style::default().fg(colors.fg)
+                };
+
+                ListItem::new(Line::from(vec![
+                    Span::styled(marker, Style::default().fg(colors.accent_green).bold()),
+                    Span::styled(indent, Style::default()),
+                    Span::styled(item.label.as_str(), label_style),
+                    Span::styled(
+                        format!("  (Part {})", item.chapter + 1),
+                        Style::default().fg(colors.muted),
+                    ),
+                ]))
+            })
+            .collect()
+    };
+
+    let list = List::new(items).block(outer_block).highlight_style(
+        Style::default()
+            .bg(colors.selection_bg)
+            .fg(colors.fg_bright)
+            .bold(),
+    );
+
+    f.render_stateful_widget(list, popup_area, &mut view_state);
+}
+
 fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let colors = app.colors;
 
@@ -277,6 +355,22 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         return;
     }
 
+    if app.mode == Mode::Toc {
+        let bar = Line::from(vec![
+            Span::styled(
+                " TOC ",
+                Style::default().bg(colors.accent_cyan).fg(colors.bg).bold(),
+            ),
+            Span::styled(
+                "  [j/k or ↑/↓: Select | Enter: Jump | Esc/T: Close]",
+                Style::default().bg(colors.status_bg).fg(colors.muted),
+            ),
+        ]);
+        let status = Paragraph::new(bar).style(Style::default().bg(colors.status_bg));
+        f.render_widget(status, area);
+        return;
+    }
+
     if let Some(ref err) = app.status_error {
         let bar = Line::from(vec![
             Span::styled(
@@ -326,11 +420,12 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
                     "n/N: Next/Prev | /: Search | ?: All | c: Case | Esc: Clear | b: Books"
                 }
             } else if narrow {
-                "/:Find ?:All ↑↓:Scrl ←→:Ch b:List"
+                "/:Find ?:All T:TOC ↑↓:Scrl ←→:Ch b:List"
             } else {
-                "/: Search | ?: All | ↑/↓: Scroll | ←/→: Chap | +/-: Sz | t: Theme | b: Books"
+                "/: Search | ?: All | T: TOC | ↑/↓: Scroll | ←/→: Chap | +/-: Sz | b: Books"
             }
         }
+        Mode::Toc => "T: TOC",
         Mode::SearchInput | Mode::GlobalSearch => "",
     };
 

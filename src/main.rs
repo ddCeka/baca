@@ -173,6 +173,9 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             Mode::GlobalSearch => {
                                 app.reader.global_search_next();
                             }
+                            Mode::Toc => {
+                                app.reader.toc_next();
+                            }
                             Mode::Content | Mode::SearchInput => {
                                 app.reader.scroll_by(3, &mut app.bookmarks);
                             }
@@ -190,6 +193,9 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             }
                             Mode::GlobalSearch => {
                                 app.reader.global_search_prev();
+                            }
+                            Mode::Toc => {
+                                app.reader.toc_prev();
                             }
                             Mode::Content | Mode::SearchInput => {
                                 app.reader.scroll_by(-3, &mut app.bookmarks);
@@ -292,12 +298,44 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                     continue;
                 }
 
+                if app.mode == Mode::Toc {
+                    match key.code {
+                        KeyCode::Esc | KeyCode::Char('T' | 'q') => {
+                            app.mode = Mode::Content;
+                        }
+                        KeyCode::Enter => {
+                            if app.reader.jump_to_selected_toc(
+                                &mut app.bookmarks,
+                                app.colors,
+                                prefs,
+                            ) {
+                                app.bookmarks.flush();
+                                app.mode = Mode::Content;
+                            }
+                        }
+                        KeyCode::Down | KeyCode::Char('j') => {
+                            app.reader.toc_next();
+                        }
+                        KeyCode::Up | KeyCode::Char('k') => {
+                            app.reader.toc_prev();
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
                 match key.code {
                     KeyCode::Char('q') => {
                         app.bookmarks.flush();
                         return Ok(());
                     }
                     KeyCode::Char('t') => app.cycle_theme(),
+                    KeyCode::Char('T') => {
+                        if app.mode == Mode::Content && app.reader.is_loaded() {
+                            app.reader.open_toc();
+                            app.mode = Mode::Toc;
+                        }
+                    }
                     KeyCode::Char('/') => {
                         if app.mode == Mode::Content && app.reader.is_loaded() {
                             app.mode = Mode::SearchInput;

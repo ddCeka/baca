@@ -32,10 +32,10 @@
 - [ ] Jump to specific chapter
   - [ ] Add chapter number input
   - [ ] Quick chapter navigation
-- [ ] Table of contents
-  - [ ] TOC view
-  - [ ] Chapter titles
-  - [ ] Section navigation
+- [x] Table of contents
+  - [x] TOC view
+  - [x] Chapter titles
+  - [x] Section navigation
 - [ ] Progress tracking
   - [x] Chapter progress (Chapter X/Y)
   - [x] Progress percentage within chapter
