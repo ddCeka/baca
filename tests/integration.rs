@@ -68,10 +68,14 @@ fn test_ui_renders_desktop_and_narrow_viewports_without_panic() {
             terminal.draw(|f| ui::draw(f, &mut app)).unwrap();
         }
 
+        app.mode = Mode::FileList;
         app.status_error = Some("Failed to open 'broken.epub': invalid EPUB".into());
         terminal.draw(|f| ui::draw(f, &mut app)).unwrap();
         let buffer_text = format!("{:?}", terminal.backend().buffer());
-        assert!(buffer_text.contains("ERROR"));
+        assert!(
+            buffer_text.contains("ERROR"),
+            "Expected 'ERROR' in rendered buffer, got:\n{buffer_text}"
+        );
         app.status_error = None;
     }
 
