@@ -1,3 +1,4 @@
+use crate::config::AppConfig;
 use anyhow::{Context, Result};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -29,22 +30,16 @@ pub struct Bookmarks {
 }
 
 impl Bookmarks {
+    pub fn default_path() -> Result<PathBuf> {
+        Ok(AppConfig::data_dir()?.join("bookmarks.json"))
+    }
+
     pub fn new(file_path: PathBuf) -> Self {
         Self {
             books: HashMap::new(),
             file_path,
             dirty_since: None,
         }
-    }
-
-    pub fn default_path() -> Result<PathBuf> {
-        let base_dir = dirs::config_dir()
-            .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
-            .context("Could not determine config directory")?
-            .join("baca");
-        fs::create_dir_all(&base_dir)
-            .with_context(|| format!("Failed to create config directory: {base_dir:?}"))?;
-        Ok(base_dir.join("bookmarks.json"))
     }
 
     pub fn load() -> Result<(Self, Option<String>)> {

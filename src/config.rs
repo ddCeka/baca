@@ -40,14 +40,23 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
+    pub fn data_dir() -> Result<PathBuf> {
+        let base = dirs::config_dir()
+            .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
+            .context("Could not determine config directory")?
+            .join("baca");
+        fs::create_dir_all(&base)
+            .with_context(|| format!("Failed to create config directory: {base:?}"))?;
+        Ok(base)
+    }
+
     pub fn default_books_dir() -> Result<PathBuf> {
         let home = dirs::home_dir().context("Could not determine home directory")?;
         Ok(home.join("doc").join("books"))
     }
 
     pub fn config_path() -> Result<PathBuf> {
-        let home = dirs::home_dir().context("Could not determine home directory")?;
-        Ok(home.join(".config").join("baca").join("config.json"))
+        Ok(Self::data_dir()?.join("config.json"))
     }
 
     pub fn load_or_create() -> Result<(Self, Option<String>)> {

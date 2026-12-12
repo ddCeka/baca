@@ -21,7 +21,6 @@ use ratatui::{
 
 use baca::{
     App, Mode,
-    bookmark::Bookmarks,
     config::{AppConfig, parse_launch_target},
     ui,
 };
@@ -85,8 +84,7 @@ impl Drop for MouseCaptureGuard {
 }
 
 fn main() -> Result<()> {
-    if let Ok(bm_path) = Bookmarks::default_path()
-        && let Some(dir) = bm_path.parent()
+    if let Ok(dir) = AppConfig::data_dir()
         && let Ok(log_file) = File::create(dir.join("baca.log"))
     {
         FileLogger::init(LevelFilter::Info, log_file);
