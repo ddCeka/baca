@@ -14,6 +14,8 @@ fn default_font_scale() -> i8 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
     pub chapter: usize,
+    #[serde(default)]
+    pub total_chapters: usize,
     pub scroll_offset: usize,
     pub last_read: Timestamp,
     #[serde(default = "default_font_scale")]
@@ -99,6 +101,7 @@ impl Bookmarks {
         &mut self,
         path: &str,
         chapter: usize,
+        total_chapters: usize,
         scroll_offset: usize,
         font_scale: i8,
     ) {
@@ -106,6 +109,7 @@ impl Bookmarks {
             path.to_string(),
             Bookmark {
                 chapter,
+                total_chapters,
                 scroll_offset,
                 last_read: Timestamp::now(),
                 font_scale,

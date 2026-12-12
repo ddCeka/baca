@@ -583,7 +583,7 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             app.bookmarks.flush();
                             match app
                                 .reader
-                                .load_epub(&path, &app.bookmarks, app.colors, prefs)
+                                .load_epub(&path, &mut app.bookmarks, app.colors, prefs)
                             {
                                 Ok(()) => app.mode = Mode::Content,
                                 Err(err) => app.status_error = Some(err),

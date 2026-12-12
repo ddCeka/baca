@@ -70,9 +70,9 @@
   - [ ] Move books
 
 ## UI Enhancements
-- [ ] Status bar
-  - [ ] Current chapter
-  - [ ] Reading progress
+- [x] Status bar
+  - [x] Current chapter
+  - [x] Reading progress
   - [x] Time spent
   - [x] Reading speed
 - [x] Help system

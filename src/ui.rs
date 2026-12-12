@@ -690,27 +690,35 @@ fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
         app.visible_books
             .iter()
             .map(|file| {
-                let key = file.to_string_lossy();
-                let last_read = app.bookmarks.get_bookmark(&key).map_or_else(
-                    || "New".to_string(),
-                    |b| b.last_read.strftime("%Y-%m-%d").to_string(),
-                );
-
                 let display_name = file
                     .file_stem()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .to_string();
 
-                let date_color = if last_read == "New" {
-                    colors.accent_green
-                } else {
-                    colors.muted
+                let key = file.to_string_lossy();
+                let (meta_text, meta_color) = match app.bookmarks.get_bookmark(&key) {
+                    None => (" (New)".to_string(), colors.accent_green),
+                    Some(b) => {
+                        let date = b.last_read.strftime("%Y-%m-%d");
+                        let label = if b.total_chapters > 0 {
+                            let pct = ((b.chapter + 1) * 100) / b.total_chapters.max(1);
+                            format!(
+                                " (Ch {}/{} • {}% • {date})",
+                                b.chapter + 1,
+                                b.total_chapters,
+                                pct
+                            )
+                        } else {
+                            format!(" (Ch {} • {date})", b.chapter + 1)
+                        };
+                        (label, colors.muted)
+                    }
                 };
 
                 ListItem::new(Line::from(vec![
                     Span::styled(display_name, Style::default().fg(colors.fg)),
-                    Span::styled(format!(" ({last_read})"), Style::default().fg(date_color)),
+                    Span::styled(meta_text, Style::default().fg(meta_color)),
                 ]))
             })
             .collect()

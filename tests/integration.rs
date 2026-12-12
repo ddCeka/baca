@@ -98,7 +98,7 @@ fn test_bookmark_persistence_roundtrip() {
 
     {
         let mut bm = Bookmarks::new(bm_path.clone());
-        bm.update_bookmark("/books/test.epub", 4, 120, 2);
+        bm.update_bookmark("/books/test.epub", 4, 20, 120, 2);
         bm.save().unwrap();
     }
 
@@ -106,6 +106,7 @@ fn test_bookmark_persistence_roundtrip() {
     let loaded: Bookmarks = serde_json::from_str(&content).unwrap();
     let entry = loaded.get_bookmark("/books/test.epub").unwrap();
     assert_eq!(entry.chapter, 4);
+    assert_eq!(entry.total_chapters, 20);
     assert_eq!(entry.scroll_offset, 120);
     assert_eq!(entry.font_scale, 2);
 
@@ -130,7 +131,7 @@ fn test_scan_epubs_and_invalid_epub_error() {
     let prefs = app.layout_prefs();
     let res = app
         .reader
-        .load_epub(&valid_ext, &app.bookmarks, app.colors, prefs);
+        .load_epub(&valid_ext, &mut app.bookmarks, app.colors, prefs);
     assert!(res.is_err());
 
     let _ = fs::remove_dir_all(dir);
@@ -146,7 +147,7 @@ fn test_book_list_filtering_and_sorting() {
     let mut app = mock_app(dir.clone());
     app.epub_files = vec![alpha.clone(), beta.clone(), dune.clone()];
     app.bookmarks
-        .update_bookmark(&beta.to_string_lossy(), 1, 0, 0);
+        .update_bookmark(&beta.to_string_lossy(), 1, 10, 0, 0);
 
     app.rebuild_visible_books(None);
     assert_eq!(

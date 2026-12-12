@@ -246,7 +246,7 @@ impl BookReader {
     pub fn load_epub(
         &mut self,
         path: &Path,
-        bookmarks: &Bookmarks,
+        bookmarks: &mut Bookmarks,
         colors: ThemeColors,
         prefs: LayoutPrefs,
     ) -> Result<(), String> {
@@ -291,6 +291,7 @@ impl BookReader {
                 self.current_epub = Some(doc);
                 self.current_file = Some(path_str.clone());
                 self.update_content(colors, prefs);
+                self.save_bookmark(bookmarks);
                 self.spawn_background_indexer(canonical, path_str);
                 Ok(())
             }
@@ -1106,6 +1107,7 @@ impl BookReader {
             bookmarks.update_bookmark(
                 path,
                 self.current_chapter,
+                self.total_chapters,
                 self.scroll_offset,
                 self.font_scale,
             );

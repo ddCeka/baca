@@ -108,7 +108,7 @@ impl App {
             let prefs = app.layout_prefs();
             match app
                 .reader
-                .load_epub(&file_path, &app.bookmarks, app.colors, prefs)
+                .load_epub(&file_path, &mut app.bookmarks, app.colors, prefs)
             {
                 Ok(()) => app.mode = Mode::Content,
                 Err(err) => app.status_error = Some(err),
