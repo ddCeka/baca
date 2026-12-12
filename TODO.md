@@ -102,7 +102,7 @@
 - [ ] Testing
   - [x] Unit tests
   - [x] Integration tests
-  - [ ] Performance tests
+  - [x] Performance tests
 - [ ] Documentation
   - [ ] User guide
   - [ ] API documentation
