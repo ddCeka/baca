@@ -7,19 +7,24 @@ mod ui;
 
 use std::{
     fs::{self, File},
-    io::{Stdout, stdout},
+    io::stdout,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use anyhow::{Context, Result};
-use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
-    execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
-};
 use log::info;
-use ratatui::{Terminal, backend::CrosstermBackend, widgets::ListState};
+use ratatui::{
+    DefaultTerminal,
+    crossterm::{
+        event::{
+            self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind,
+            KeyModifiers, MouseEventKind,
+        },
+        execute,
+    },
+    widgets::ListState,
+};
 use simplelog::{Config, LevelFilter, WriteLogger};
 
 use crate::bookmark::Bookmarks;
@@ -27,26 +32,18 @@ use crate::config::{AppConfig, LaunchTarget, parse_launch_target, scan_epubs};
 use crate::reader::{BookReader, LayoutPrefs};
 use crate::theme::ThemeColors;
 
-struct TerminalGuard {
-    terminal: Terminal<CrosstermBackend<Stdout>>,
-}
+struct MouseCaptureGuard;
 
-impl TerminalGuard {
+impl MouseCaptureGuard {
     fn new() -> Result<Self> {
-        enable_raw_mode().context("Failed to enable raw mode")?;
-        let mut stdout = stdout();
-        execute!(stdout, EnterAlternateScreen).context("Failed to enter alternate screen")?;
-        let backend = CrosstermBackend::new(stdout);
-        let terminal = Terminal::new(backend).context("Failed to create terminal")?;
-        Ok(Self { terminal })
+        execute!(stdout(), EnableMouseCapture).context("Failed to enable mouse capture")?;
+        Ok(Self)
     }
 }
 
-impl Drop for TerminalGuard {
+impl Drop for MouseCaptureGuard {
     fn drop(&mut self) {
-        let _ = disable_raw_mode();
-        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
-        let _ = self.terminal.show_cursor();
+        let _ = execute!(stdout(), DisableMouseCapture);
     }
 }
 
@@ -186,14 +183,16 @@ fn main() -> Result<()> {
     );
 
     let mut app = App::new(app_config, target)?;
-    let mut guard = TerminalGuard::new()?;
 
-    let res = run_app(&mut guard.terminal, &mut app);
+    let res = ratatui::run(|terminal| {
+        let _mouse_guard = MouseCaptureGuard::new()?;
+        run_app(terminal, &mut app)
+    });
     app.bookmarks.flush();
     res
 }
 
-fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> {
+fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     let flush_delay = Duration::from_millis(500);
     let index_poll_interval = Duration::from_millis(120);
     let mut needs_redraw = true;
@@ -238,6 +237,46 @@ fn run_app<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut A
             Some(Event::Resize(_, _)) => {
                 needs_redraw = true;
             }
+            Some(Event::Mouse(mouse)) => match mouse.kind {
+                MouseEventKind::ScrollDown => {
+                    needs_redraw = true;
+                    match app.mode {
+                        Mode::FileList => {
+                            if !app.epub_files.is_empty() {
+                                let next = match app.list_state.selected() {
+                                    Some(i) => (i + 1).min(app.epub_files.len() - 1),
+                                    None => 0,
+                                };
+                                app.list_state.select(Some(next));
+                            }
+                        }
+                        Mode::GlobalSearch => {
+                            app.reader.global_search_next();
+                        }
+                        Mode::Content | Mode::SearchInput => {
+                            app.reader.scroll_by(3, &mut app.bookmarks);
+                        }
+                    }
+                }
+                MouseEventKind::ScrollUp => {
+                    needs_redraw = true;
+                    match app.mode {
+                        Mode::FileList => {
+                            if !app.epub_files.is_empty() {
+                                let prev = app.list_state.selected().unwrap_or(0).saturating_sub(1);
+                                app.list_state.select(Some(prev));
+                            }
+                        }
+                        Mode::GlobalSearch => {
+                            app.reader.global_search_prev();
+                        }
+                        Mode::Content | Mode::SearchInput => {
+                            app.reader.scroll_by(-3, &mut app.bookmarks);
+                        }
+                    }
+                }
+                _ => {}
+            },
             Some(Event::Key(key)) if key.kind == KeyEventKind::Press => {
                 needs_redraw = true;
                 let prefs = app.layout_prefs();

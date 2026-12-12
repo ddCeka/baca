@@ -10,14 +10,15 @@ use crate::{App, Mode};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let colors = app.colors;
+    let area = f.area();
 
     let bg_block = Block::default().style(Style::default().bg(colors.bg).fg(colors.fg));
-    f.render_widget(bg_block, f.size());
+    f.render_widget(bg_block, area);
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(0), Constraint::Length(1)])
-        .split(f.size());
+        .split(area);
 
     let content_area = match app.mode {
         Mode::FileList => {
