@@ -54,9 +54,9 @@ impl AppConfig {
         let path = Self::config_path()?;
         if path.exists() {
             let content = fs::read_to_string(&path)
-                .with_context(|| format!("Failed to read config file: {:?}", path))?;
+                .with_context(|| format!("Failed to read config file: {path:?}"))?;
             let mut cfg: Self = serde_json::from_str(&content)
-                .with_context(|| format!("Failed to parse config file: {:?}", path))?;
+                .with_context(|| format!("Failed to parse config file: {path:?}"))?;
             cfg.books_dir = expand_tilde(&cfg.books_dir)?;
             cfg.paragraph_spacing = cfg
                 .paragraph_spacing
@@ -140,7 +140,7 @@ impl AppConfig {
 
     fn persist(&self) {
         if let Err(e) = self.save() {
-            warn!("Failed to persist config preference: {}", e);
+            warn!("Failed to persist config preference: {e}");
         }
     }
 }
@@ -195,7 +195,7 @@ pub fn parse_launch_target(cfg: &AppConfig) -> Result<LaunchTarget> {
                 positional = Some(PathBuf::from(val));
             }
             other => {
-                anyhow::bail!("Unknown argument: '{}'. Run with --help for usage.", other);
+                anyhow::bail!("Unknown argument: '{other}'. Run with --help for usage.");
             }
         }
     }
@@ -209,8 +209,7 @@ pub fn parse_launch_target(cfg: &AppConfig) -> Result<LaunchTarget> {
         let is_epub = path
             .extension()
             .and_then(|s| s.to_str())
-            .map(|ext| ext.eq_ignore_ascii_case("epub"))
-            .unwrap_or(false);
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"));
 
         if is_epub || path.is_file() {
             let abs_path = fs::canonicalize(&path).unwrap_or(path);
@@ -225,7 +224,7 @@ pub fn parse_launch_target(cfg: &AppConfig) -> Result<LaunchTarget> {
 pub fn scan_epubs(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
-        warn!("Failed to read directory: {:?}", dir);
+        warn!("Failed to read directory: {dir:?}");
         return out;
     };
 
@@ -235,8 +234,7 @@ pub fn scan_epubs(dir: &Path) -> Vec<PathBuf> {
             && path
                 .extension()
                 .and_then(|s| s.to_str())
-                .map(|ext| ext.eq_ignore_ascii_case("epub"))
-                .unwrap_or(false)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
         {
             let canonical = fs::canonicalize(&path).unwrap_or(path);
             out.push(canonical);

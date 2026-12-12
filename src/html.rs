@@ -151,9 +151,9 @@ mod tests {
 
     #[test]
     fn test_strips_style_and_decodes_entities() {
-        let html = r#"<html><head><style>body { color: red; }</style></head>
+        let html = r"<html><head><style>body { color: red; }</style></head>
             <body><p>First &ldquo;quoted&rdquo; &amp; <em>italic</em>.</p>
-            <p>Second <strong>bold</strong>&mdash;line.</p></body></html>"#;
+            <p>Second <strong>bold</strong>&mdash;line.</p></body></html>";
 
         let out = process_html_content(html);
         assert_eq!(

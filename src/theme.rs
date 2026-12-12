@@ -149,17 +149,13 @@ fn parse_hex(hex: &str, fallback: Color) -> Color {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum ThemePreset {
+    #[default]
     Dark,
     Light,
     Amoled,
     Custom,
-}
-
-impl Default for ThemePreset {
-    fn default() -> Self {
-        Self::Dark
-    }
 }
 
 impl ThemePreset {

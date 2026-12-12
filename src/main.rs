@@ -56,16 +56,16 @@ impl Log for FileLogger {
     }
 
     fn log(&self, record: &Record) {
-        if self.enabled(record.metadata()) {
-            if let Ok(mut file) = self.file.lock() {
-                let _ = writeln!(
-                    file,
-                    "{} [{}] {}",
-                    Timestamp::now(),
-                    record.level(),
-                    record.args()
-                );
-            }
+        if self.enabled(record.metadata())
+            && let Ok(mut file) = self.file.lock()
+        {
+            let _ = writeln!(
+                file,
+                "{} [{}] {}",
+                Timestamp::now(),
+                record.level(),
+                record.args()
+            );
         }
     }
 
@@ -114,29 +114,28 @@ impl App {
     fn new(config: AppConfig, target: LaunchTarget) -> Result<Self> {
         let colors = config.active_colors();
         let bookmarks = Bookmarks::load().context("Failed to load bookmarks")?;
-        let reader = BookReader::new(colors)?;
+        let reader = BookReader::new(colors);
 
         let (books_dir, initial_file) = match target {
             LaunchTarget::Directory(dir) => {
                 fs::create_dir_all(&dir)
-                    .with_context(|| format!("Failed to create books directory: {:?}", dir))?;
+                    .with_context(|| format!("Failed to create books directory: {dir:?}"))?;
                 (dir, None)
             }
             LaunchTarget::SingleFile(file_path) => {
                 let parent = file_path
                     .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| PathBuf::from("."));
+                    .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
                 (parent, Some(file_path))
             }
         };
 
         let mut epub_files = scan_epubs(&books_dir);
-        if let Some(ref f) = initial_file {
-            if !epub_files.contains(f) {
-                epub_files.push(f.clone());
-                epub_files.sort();
-            }
+        if let Some(ref f) = initial_file
+            && !epub_files.contains(f)
+        {
+            epub_files.push(f.clone());
+            epub_files.sort();
         }
         info!("Found {} EPUB files in {:?}", epub_files.len(), books_dir);
         if log::log_enabled!(log::Level::Debug) {
@@ -180,6 +179,7 @@ impl App {
         Ok(app)
     }
 
+    #[must_use]
     pub fn layout_prefs(&self) -> LayoutPrefs {
         LayoutPrefs {
             paragraph_spacing: self.config.paragraph_spacing,
@@ -262,10 +262,10 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
             if event::poll(timeout)? {
                 Some(event::read()?)
             } else {
-                if let Some(dirty_at) = app.bookmarks.dirty_since() {
-                    if dirty_at.elapsed() >= flush_delay {
-                        app.bookmarks.flush();
-                    }
+                if let Some(dirty_at) = app.bookmarks.dirty_since()
+                    && dirty_at.elapsed() >= flush_delay
+                {
+                    app.bookmarks.flush();
                 }
                 None
             }
@@ -494,13 +494,13 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             app.bookmarks.flush();
                         }
                     }
-                    KeyCode::Char('+') | KeyCode::Char('=') => {
+                    KeyCode::Char('+' | '=') => {
                         if app.mode == Mode::Content {
                             app.reader
                                 .adjust_font_scale(1, &mut app.bookmarks, app.colors, prefs);
                         }
                     }
-                    KeyCode::Char('-') | KeyCode::Char('_') => {
+                    KeyCode::Char('-' | '_') => {
                         if app.mode == Mode::Content {
                             app.reader
                                 .adjust_font_scale(-1, &mut app.bookmarks, app.colors, prefs);
@@ -548,19 +548,16 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                         }
                     }
                     KeyCode::Enter => {
-                        if app.mode == Mode::FileList {
-                            if let Some(idx) = app.list_state.selected() {
-                                if let Some(path) = app.epub_files.get(idx).cloned() {
-                                    app.bookmarks.flush();
-                                    if app.reader.load_epub(
-                                        &path,
-                                        &app.bookmarks,
-                                        app.colors,
-                                        prefs,
-                                    ) {
-                                        app.mode = Mode::Content;
-                                    }
-                                }
+                        if app.mode == Mode::FileList
+                            && let Some(idx) = app.list_state.selected()
+                            && let Some(path) = app.epub_files.get(idx).cloned()
+                        {
+                            app.bookmarks.flush();
+                            if app
+                                .reader
+                                .load_epub(&path, &app.bookmarks, app.colors, prefs)
+                            {
+                                app.mode = Mode::Content;
                             }
                         }
                     }
@@ -569,14 +566,13 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             app.reader.clear_search(app.colors, prefs);
                         } else if app.mode == Mode::Content {
                             app.bookmarks.flush();
-                            if let Some(ref current_file) = app.reader.current_file {
-                                if let Some(pos) = app
+                            if let Some(ref current_file) = app.reader.current_file
+                                && let Some(pos) = app
                                     .epub_files
                                     .iter()
                                     .position(|f| f.to_string_lossy() == *current_file)
-                                {
-                                    app.list_state.select(Some(pos));
-                                }
+                            {
+                                app.list_state.select(Some(pos));
                             }
                             app.mode = Mode::FileList;
                         }
@@ -590,14 +586,13 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             }
                         } else {
                             app.bookmarks.flush();
-                            if let Some(ref current_file) = app.reader.current_file {
-                                if let Some(pos) = app
+                            if let Some(ref current_file) = app.reader.current_file
+                                && let Some(pos) = app
                                     .epub_files
                                     .iter()
                                     .position(|f| f.to_string_lossy() == *current_file)
-                                {
-                                    app.list_state.select(Some(pos));
-                                }
+                            {
+                                app.list_state.select(Some(pos));
                             }
                             Mode::FileList
                         };
@@ -607,10 +602,8 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             app.refresh_books();
                         }
                     }
-                    KeyCode::Char('d') => {
-                        if app.mode == Mode::Content {
-                            app.reader.toggle_debug(app.colors, prefs);
-                        }
+                    KeyCode::Char('d') if app.mode == Mode::Content => {
+                        app.reader.toggle_debug(app.colors, prefs);
                     }
                     _ => {}
                 }

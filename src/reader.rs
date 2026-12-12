@@ -7,7 +7,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::Result;
 use epub::doc::EpubDoc;
 use log::{debug, error, info};
 use ratatui::{
@@ -88,12 +87,12 @@ pub struct BookReader {
 }
 
 impl BookReader {
-    pub fn new(colors: ThemeColors) -> Result<Self> {
+    pub fn new(colors: ThemeColors) -> Self {
         let initial_lines = vec![Line::from(Span::styled(
             "Select a book and press Enter to read",
             Style::default().fg(colors.muted),
         ))];
-        Ok(Self {
+        Self {
             current_epub: None,
             current_file: None,
             current_content: None,
@@ -122,7 +121,7 @@ impl BookReader {
             global_search_state: ListState::default(),
             last_known_width: 0,
             last_known_height: 0,
-        })
+        }
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -207,7 +206,7 @@ impl BookReader {
     ) -> bool {
         let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let path_str = canonical.to_string_lossy().to_string();
-        info!("Attempting to load EPUB: {}", path_str);
+        info!("Attempting to load EPUB: {path_str}");
 
         match EpubDoc::new(&canonical) {
             Ok(mut doc) => {
@@ -247,7 +246,7 @@ impl BookReader {
                 true
             }
             Err(e) => {
-                error!("Failed to load EPUB {}: {}", path_str, e);
+                error!("Failed to load EPUB {path_str}: {e}");
                 false
             }
         }
@@ -294,16 +293,16 @@ impl BookReader {
     }
 
     pub fn effective_text_width(&self, inner_width: u16, margin: u16) -> u16 {
-        let after_margin = inner_width.saturating_sub(margin.saturating_mul(2)) as i32;
+        let after_margin = i32::from(inner_width.saturating_sub(margin.saturating_mul(2)));
         if after_margin <= 20 {
             return inner_width.max(1);
         }
-        let scale_padding = (self.font_scale as i32) * 4;
+        let scale_padding = i32::from(self.font_scale) * 4;
         (after_margin - scale_padding).clamp(20, after_margin) as u16
     }
 
     fn effective_paragraph_blank_lines(&self, prefs: LayoutPrefs) -> usize {
-        let scale_bonus = if self.font_scale >= 2 { 1 } else { 0 };
+        let scale_bonus = usize::from(self.font_scale >= 2);
         (prefs.paragraph_spacing as usize) + scale_bonus
     }
 
@@ -444,15 +443,15 @@ impl BookReader {
         self.search_query = self.global_search_query.clone();
         self.update_content(colors, prefs);
 
-        if !self.search_matches.is_empty() {
+        if self.search_matches.is_empty() {
+            self.save_bookmark(bookmarks);
+        } else {
             let idx = target
                 .match_idx_in_chapter
                 .min(self.search_matches.len() - 1);
             self.current_match_idx = Some(idx);
             self.apply_search_highlights(colors, prefs);
             self.scroll_to_current_match(Some(bookmarks), prefs);
-        } else {
-            self.save_bookmark(bookmarks);
         }
 
         true
@@ -637,14 +636,14 @@ impl BookReader {
             }
         }
 
-        if !self.search_matches.is_empty() {
+        if self.search_matches.is_empty() {
+            self.invalidate_caches();
+        } else {
             self.current_match_idx = Some(0);
             self.apply_search_highlights(colors, prefs);
             if jump_to_first {
                 self.scroll_to_current_match(bookmarks, prefs);
             }
-        } else {
-            self.invalidate_caches();
         }
     }
 
@@ -715,13 +714,13 @@ impl BookReader {
         let total_visual_lines = self.render_lines(width, prefs).len();
         self.max_scroll = total_visual_lines.saturating_sub(height);
 
-        let visual_row = if !self.debug_mode {
+        let visual_row = if self.debug_mode {
+            m.line_idx
+        } else {
             self.cached_line_to_visual_row
                 .get(m.line_idx)
                 .copied()
                 .unwrap_or(m.line_idx)
-        } else {
-            m.line_idx
         };
 
         let target = visual_row.saturating_sub(height / 3);
@@ -772,13 +771,14 @@ impl BookReader {
         colors: ThemeColors,
         prefs: LayoutPrefs,
     ) {
-        if let Some(doc) = &mut self.current_epub {
-            if self.current_chapter < self.total_chapters.saturating_sub(1) && doc.go_next() {
-                self.current_chapter += 1;
-                self.scroll_offset = 0;
-                self.update_content(colors, prefs);
-                self.save_bookmark(bookmarks);
-            }
+        if let Some(doc) = &mut self.current_epub
+            && self.current_chapter < self.total_chapters.saturating_sub(1)
+            && doc.go_next()
+        {
+            self.current_chapter += 1;
+            self.scroll_offset = 0;
+            self.update_content(colors, prefs);
+            self.save_bookmark(bookmarks);
         }
     }
 
@@ -788,13 +788,14 @@ impl BookReader {
         colors: ThemeColors,
         prefs: LayoutPrefs,
     ) {
-        if let Some(doc) = &mut self.current_epub {
-            if self.current_chapter > 0 && doc.go_prev() {
-                self.current_chapter -= 1;
-                self.scroll_offset = 0;
-                self.update_content(colors, prefs);
-                self.save_bookmark(bookmarks);
-            }
+        if let Some(doc) = &mut self.current_epub
+            && self.current_chapter > 0
+            && doc.go_prev()
+        {
+            self.current_chapter -= 1;
+            self.scroll_offset = 0;
+            self.update_content(colors, prefs);
+            self.save_bookmark(bookmarks);
         }
     }
 
@@ -963,11 +964,7 @@ fn build_match_snippet(
     let before_count = before_str.chars().count();
     let prefix = if before_count > before_chars {
         let skip = before_count - before_chars;
-        let start_byte = before_str
-            .char_indices()
-            .nth(skip)
-            .map(|(i, _)| i)
-            .unwrap_or(0);
+        let start_byte = before_str.char_indices().nth(skip).map_or(0, |(i, _)| i);
         format!("…{}", &before_str[start_byte..])
     } else {
         before_str.to_string()
@@ -978,8 +975,7 @@ fn build_match_snippet(
         let end_byte = after_str
             .char_indices()
             .nth(after_chars)
-            .map(|(i, _)| i)
-            .unwrap_or(after_str.len());
+            .map_or(after_str.len(), |(i, _)| i);
         format!("{}…", &after_str[..end_byte])
     } else {
         after_str.to_string()
@@ -1141,8 +1137,7 @@ fn wrap_and_align_lines(
                     let split_byte = remaining_word
                         .char_indices()
                         .nth(avail)
-                        .map(|(idx, _)| idx)
-                        .unwrap_or(remaining_word.len());
+                        .map_or(remaining_word.len(), |(idx, _)| idx);
                     let head = remaining_word[..split_byte].to_string();
                     remaining_word = remaining_word[split_byte..].to_string();
                     wrapped_rows.push((current_indent, vec![StyledWord { text: head, style }]));
@@ -1173,8 +1168,8 @@ fn wrap_and_align_lines(
                 0
             };
 
-            let even_extra = if gaps > 0 { extra_spaces / gaps } else { 0 };
-            let remainder = if gaps > 0 { extra_spaces % gaps } else { 0 };
+            let even_extra = extra_spaces.checked_div(gaps).unwrap_or(0);
+            let remainder = extra_spaces.checked_rem(gaps).unwrap_or(0);
 
             let mut spans: Vec<Span<'static>> = Vec::new();
             if indent > 0 {
@@ -1211,7 +1206,7 @@ mod tests {
             line_spacing: false,
             justified: false,
         };
-        let mut reader = BookReader::new(colors).unwrap();
+        let mut reader = BookReader::new(colors);
         reader.current_content = Some("Hello world\nAnother WORLD here".to_string());
         reader.set_search_query("world".to_string(), colors, prefs, false, None);
 
@@ -1251,7 +1246,7 @@ mod tests {
             line_spacing: true,
             justified: false,
         };
-        let mut reader = BookReader::new(colors).unwrap();
+        let mut reader = BookReader::new(colors);
         reader.last_known_width = 40;
         reader.last_known_height = 10;
 
@@ -1275,7 +1270,7 @@ mod tests {
     #[test]
     fn test_global_search_across_cached_chapters_and_selection() {
         let colors = Base16Palette::default_dark().resolve();
-        let mut reader = BookReader::new(colors).unwrap();
+        let mut reader = BookReader::new(colors);
         reader.total_chapters = 3;
         reader.current_chapter = 1;
         reader.all_chapters_indexed = true;

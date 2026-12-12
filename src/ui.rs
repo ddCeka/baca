@@ -83,20 +83,16 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
         ""
     };
     let title = if app.reader.global_search_query.chars().count() < 2 {
-        format!(" Global Search (All Chapters){} ", indexing_suffix)
+        format!(" Global Search (All Chapters){indexing_suffix} ")
     } else if total_hits == 0 {
-        format!(" Global Search (0 matches){} ", indexing_suffix)
+        format!(" Global Search (0 matches){indexing_suffix} ")
     } else {
         let cur = app
             .reader
             .global_search_state
             .selected()
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        format!(
-            " Global Search ({}/{}){} ",
-            cur, total_hits, indexing_suffix
-        )
+            .map_or(0, |i| i + 1);
+        format!(" Global Search ({cur}/{total_hits}){indexing_suffix} ")
     };
 
     let outer_block = Block::default()
@@ -128,7 +124,7 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
             Style::default().bg(colors.search_bg).fg(colors.bg).bold(),
         ),
         Span::styled(
-            format!(" {} ", case_badge),
+            format!(" {case_badge} "),
             Style::default()
                 .bg(colors.selection_bg)
                 .fg(colors.accent_cyan)
@@ -247,7 +243,7 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         } else if app.reader.search_matches.is_empty() {
             " (0 matches)".to_string()
         } else {
-            let cur = app.reader.current_match_idx.map(|i| i + 1).unwrap_or(0);
+            let cur = app.reader.current_match_idx.map_or(0, |i| i + 1);
             format!(" ({}/{})", cur, app.reader.search_matches.len())
         };
 
@@ -283,20 +279,18 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
 
     let theme_badge = format!(" [{}] ", app.config.theme.label());
 
-    let search_badge = if !app.reader.search_query.is_empty() {
-        if app.reader.search_matches.is_empty() {
-            format!(" [/{}: 0] ", app.reader.search_query)
-        } else {
-            let cur = app.reader.current_match_idx.map(|i| i + 1).unwrap_or(0);
-            format!(
-                " [/{}: {}/{}] ",
-                app.reader.search_query,
-                cur,
-                app.reader.search_matches.len()
-            )
-        }
-    } else {
+    let search_badge = if app.reader.search_query.is_empty() {
         String::new()
+    } else if app.reader.search_matches.is_empty() {
+        format!(" [/{}: 0] ", app.reader.search_query)
+    } else {
+        let cur = app.reader.current_match_idx.map_or(0, |i| i + 1);
+        format!(
+            " [/{}: {}/{}] ",
+            app.reader.search_query,
+            cur,
+            app.reader.search_matches.len()
+        )
     };
 
     let narrow = area.width < 65;
@@ -340,7 +334,7 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     }
 
     spans.push(Span::styled(
-        format!(" {}", help_text),
+        format!(" {help_text}"),
         Style::default().bg(colors.status_bg).fg(colors.fg_dark),
     ));
 
@@ -487,11 +481,10 @@ fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
             .iter()
             .map(|file| {
                 let key = file.to_string_lossy();
-                let last_read = app
-                    .bookmarks
-                    .get_bookmark(&key)
-                    .map(|b| b.last_read.strftime("%Y-%m-%d").to_string())
-                    .unwrap_or_else(|| "New".to_string());
+                let last_read = app.bookmarks.get_bookmark(&key).map_or_else(
+                    || "New".to_string(),
+                    |b| b.last_read.strftime("%Y-%m-%d").to_string(),
+                );
 
                 let display_name = file
                     .file_stem()
@@ -507,7 +500,7 @@ fn render_book_list(f: &mut Frame, app: &mut App, area: Rect) {
 
                 ListItem::new(Line::from(vec![
                     Span::styled(display_name, Style::default().fg(colors.fg)),
-                    Span::styled(format!(" ({})", last_read), Style::default().fg(date_color)),
+                    Span::styled(format!(" ({last_read})"), Style::default().fg(date_color)),
                 ]))
             })
             .collect()

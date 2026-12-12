@@ -43,7 +43,7 @@ impl Bookmarks {
             .context("Could not determine config directory")?
             .join("baca");
         fs::create_dir_all(&base_dir)
-            .with_context(|| format!("Failed to create config directory: {:?}", base_dir))?;
+            .with_context(|| format!("Failed to create config directory: {base_dir:?}"))?;
         Ok(base_dir.join("bookmarks.json"))
     }
 
@@ -51,9 +51,9 @@ impl Bookmarks {
         let path = Self::default_path()?;
         if path.exists() {
             let content =
-                fs::read_to_string(&path).with_context(|| format!("Failed to read {:?}", path))?;
+                fs::read_to_string(&path).with_context(|| format!("Failed to read {path:?}"))?;
             let mut bookmarks: Self = serde_json::from_str(&content)
-                .with_context(|| format!("Failed to parse {:?}", path))?;
+                .with_context(|| format!("Failed to parse {path:?}"))?;
             bookmarks.file_path = path;
             bookmarks.dirty_since = None;
             Ok(bookmarks)
@@ -76,10 +76,10 @@ impl Bookmarks {
     }
 
     pub fn flush(&mut self) {
-        if self.dirty_since.is_some() {
-            if let Err(e) = self.save() {
-                log::error!("Failed to flush bookmarks: {}", e);
-            }
+        if self.dirty_since.is_some()
+            && let Err(e) = self.save()
+        {
+            log::error!("Failed to flush bookmarks: {e}");
         }
     }
 
