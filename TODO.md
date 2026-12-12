@@ -79,13 +79,13 @@
   - [ ] Keyboard shortcuts help
   - [ ] Command reference
   - [ ] Generate command reference
-  - [ ] Quick tips
+  - [x] Quick tips
 - [ ] Input methods
-  - [ ] Mouse support
-  - [ ] Touch support
+  - [x] Mouse support
+  - [x] Touch support
   - [ ] Keyboard shortcuts
 - [ ] View handling
-  - [ ] Resize support
+  - [x] Resize support
   - [ ] Split view
 
 ## Technical Improvements
