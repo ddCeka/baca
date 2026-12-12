@@ -101,7 +101,7 @@
   - [x] Caching
 - [ ] Testing
   - [x] Unit tests
-  - [ ] Integration tests
+  - [x] Integration tests
   - [ ] Performance tests
 - [ ] Documentation
   - [ ] User guide
