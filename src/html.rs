@@ -98,7 +98,9 @@ pub fn process_html_content(content: &str) -> String {
             }
             _ => {
                 let rest = &content[content.len() - bytes.len()..];
-                let ch = rest.chars().next().unwrap();
+                let Some(ch) = rest.chars().next() else {
+                    break;
+                };
                 let ch_len = ch.len_utf8();
                 if !in_style_or_head && ch != ITALIC_SENTINEL && ch != BOLD_SENTINEL {
                     out.push(ch);
