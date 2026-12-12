@@ -18,16 +18,17 @@ A terminal user interface (TUI) EPUB reader written in Rust, tailored for Termux
    ```bash
    pkg update && pkg install rust
    ```
-2. Clone this repository and enter the directory:
+2. *(Optional)* Grant storage access if your EPUBs are stored in Android's `Download` folder:
+   ```bash
+   termux-setup-storage
+   ```
+3. Clone this repository and install:
    ```bash
    git clone https://github.com/ddCeka/baca.git
    cd baca
+   cargo install --path .
    ```
-3. Build and install:
-   ```bash
-   cargo build --release
-   cp target/release/baca $PREFIX/bin/
-   ```
+   *(Alternatively, run `cargo build --release` and copy `target/release/baca` to `$PREFIX/bin/`.)*
 
 ## Usage
 
@@ -35,13 +36,15 @@ A terminal user interface (TUI) EPUB reader written in Rust, tailored for Termux
 baca [OPTIONS] [PATH]
 ```
 
-- `baca` — Opens the library browser using the configured `books_dir` (`~/doc/books` by default, created automatically on first run).
-- `baca book.epub` — Opens a specific `.epub` file directly in reader view.
-- `baca ~/downloads` — Scans a specific directory for `.epub` files.
-- `baca -d <DIR>` / `--books-dir <DIR>` — Launches with a custom books directory.
-- `baca -h` / `--help` — Displays CLI usage information.
+- `baca`: Opens the library browser using the configured `books_dir` (`~/doc/books` by default, created automatically on first run).
+- `baca book.epub`: Opens a specific `.epub` file directly in reader view.
+- `baca ~/downloads`: Scans a specific directory for `.epub` files.
+- `baca -d <DIR>` / `--books-dir <DIR>`: Launches with a custom books directory.
+- `baca -h` / `--help`: Displays CLI usage information.
 
 ## Controls
+
+Mouse wheel and Termux touch-drag scrolling are supported across the Library, Reader, and Global Search views.
 
 ### Global
 
@@ -103,11 +106,52 @@ baca [OPTIONS] [PATH]
 
 ## Configuration & Data
 
-All data files are stored in `~/.config/baca/`:
+All data files are stored in `~/.config/baca/` (corrupted JSON files are automatically backed up to `.json.bak`):
 
-- `config.json`: Stores `books_dir`, active `theme`, `custom_palette` (Base16 hex values), and typography preferences (`paragraph_spacing`, `margin`, `line_spacing`, `justified`).
-- `bookmarks.json`: Stores reading progress (`chapter`, `scroll_offset`, `font_scale`, `last_read`) per book.
+- `config.json`: Stores `books_dir`, active `theme` (`dark`, `light`, `amoled`, `custom`), `custom_palette` (Base16 hex values), and layout preferences.
+- `bookmarks.json`: Stores reading progress (`chapter`, `scroll_offset`, `font_scale`, `last_read`) per book, flushed automatically after scrolling stops or on exit.
 - `baca.log`: Application runtime logs.
+
+Example `config.json` pointing to Android's shared Downloads folder:
+
+```json
+{
+  "books_dir": "~/storage/downloads",
+  "theme": "amoled",
+  "paragraph_spacing": 1,
+  "margin": 2,
+  "line_spacing": false,
+  "justified": true
+}
+```
+
+## Development
+
+### Project Structure
+
+- `src/main.rs`: Terminal setup, file logger, and the main input/render event loop.
+- `src/lib.rs`: Core `App` state, `Mode` transitions, and library refresh logic.
+- `src/reader.rs`: EPUB loading, background chapter indexing, word wrapping, search, and scroll caching.
+- `src/html.rs`: Lightweight XHTML-to-text parser with inline bold/italic sentinel markers and entity decoding.
+- `src/ui.rs`: Ratatui layout and widget rendering (adaptive to narrow mobile viewports).
+- `src/config.rs`: CLI argument parsing, `AppConfig` persistence, and EPUB directory scanning.
+- `src/bookmark.rs`: Debounced JSON bookmark persistence with `Drop` safety flush.
+- `src/theme.rs`: Base16 color palettes and theme presets.
+
+### Testing & API Docs
+
+- **Run unit & integration tests:**
+  ```bash
+  cargo test
+  ```
+- **Run HTML parser performance benchmark:**
+  ```bash
+  cargo test --release --test perf -- --ignored --nocapture
+  ```
+- **Generate and view crate API documentation:**
+  ```bash
+  cargo doc --no-deps --open
+  ```
 
 ## License
 

@@ -103,7 +103,7 @@
   - [x] Unit tests
   - [x] Integration tests
   - [x] Performance tests
-- [ ] Documentation
-  - [ ] User guide
-  - [ ] API documentation
-  - [ ] Development guide
+- [x] Documentation
+  - [x] User guide
+  - [x] API documentation
+  - [x] Development guide
