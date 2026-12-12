@@ -87,6 +87,7 @@ pub struct BookReader {
     pub current_match_idx: Option<usize>,
 
     chapter_text_cache: Vec<Option<String>>,
+    pub chapter_word_counts: Vec<usize>,
     all_chapters_indexed: bool,
     index_rx: Option<Receiver<ChapterIndexResult>>,
     index_cancel: Option<Arc<AtomicBool>>,
@@ -129,6 +130,7 @@ impl BookReader {
             search_matches: Vec::new(),
             current_match_idx: None,
             chapter_text_cache: Vec::new(),
+            chapter_word_counts: Vec::new(),
             all_chapters_indexed: false,
             index_rx: None,
             index_cancel: None,
@@ -160,6 +162,11 @@ impl BookReader {
                 self.index_rx = None;
                 self.index_cancel = None;
                 if self.current_file.as_deref() == Some(result.file_path.as_str()) {
+                    self.chapter_word_counts = result
+                        .chapters
+                        .iter()
+                        .map(|text| text.split_whitespace().count())
+                        .collect();
                     self.chapter_text_cache = result.chapters.into_iter().map(Some).collect();
                     self.all_chapters_indexed = true;
                     if !self.global_search_query.is_empty() {
@@ -254,6 +261,7 @@ impl BookReader {
                 self.toc_items = Self::build_toc(&doc, self.total_chapters);
                 self.toc_state.select(None);
                 self.chapter_text_cache = vec![None; self.total_chapters];
+                self.chapter_word_counts = vec![0; self.total_chapters];
                 self.all_chapters_indexed = false;
                 self.global_search_query.clear();
                 self.global_search_matches.clear();
@@ -490,11 +498,15 @@ impl BookReader {
                     self.current_content = Some(content);
                 } else {
                     let text = process_html_content(&content);
+                    let stripped = strip_sentinels(&text);
+                    if self.current_chapter < self.chapter_word_counts.len() {
+                        self.chapter_word_counts[self.current_chapter] =
+                            stripped.split_whitespace().count();
+                    }
                     if self.current_chapter < self.chapter_text_cache.len()
                         && self.chapter_text_cache[self.current_chapter].is_none()
                     {
-                        self.chapter_text_cache[self.current_chapter] =
-                            Some(strip_sentinels(&text));
+                        self.chapter_text_cache[self.current_chapter] = Some(stripped);
                     }
                     if text.is_empty() {
                         let msg = "No content available in this chapter.".to_string();
@@ -1027,6 +1039,48 @@ impl BookReader {
         self.update_content(colors, prefs);
     }
 
+    pub fn format_reading_time(words: usize, wpm: u16) -> String {
+        if words == 0 {
+            return "0m".to_string();
+        }
+        let wpm = usize::from(wpm).max(1);
+        let total_mins = words.div_ceil(wpm);
+        if total_mins < 60 {
+            format!("{total_mins}m")
+        } else {
+            let hours = total_mins / 60;
+            let mins = total_mins % 60;
+            if mins == 0 {
+                format!("{hours}h")
+            } else {
+                format!("{hours}h {mins}m")
+            }
+        }
+    }
+
+    pub fn remaining_words(&self) -> (usize, usize) {
+        let current_words = self
+            .chapter_word_counts
+            .get(self.current_chapter)
+            .copied()
+            .unwrap_or(0);
+
+        let chapter_left = if self.max_scroll == 0 {
+            current_words
+        } else {
+            let ratio = 1.0 - (self.scroll_offset as f64 / self.max_scroll as f64).clamp(0.0, 1.0);
+            ((current_words as f64) * ratio).round() as usize
+        };
+
+        let future_chapters: usize = self
+            .chapter_word_counts
+            .iter()
+            .skip(self.current_chapter.saturating_add(1))
+            .sum();
+
+        (chapter_left, chapter_left.saturating_add(future_chapters))
+    }
+
     pub fn chapter_progress(
         &mut self,
         text_width: u16,
@@ -1498,5 +1552,14 @@ mod tests {
 
         reader.toggle_global_search_case();
         assert_eq!(reader.global_search_matches.len(), 2);
+    }
+
+    #[test]
+    fn test_reading_time_estimates() {
+        assert_eq!(BookReader::format_reading_time(0, 200), "0m");
+        assert_eq!(BookReader::format_reading_time(150, 150), "1m");
+        assert_eq!(BookReader::format_reading_time(300, 150), "2m");
+        assert_eq!(BookReader::format_reading_time(9_000, 150), "1h");
+        assert_eq!(BookReader::format_reading_time(11_250, 150), "1h 15m");
     }
 }

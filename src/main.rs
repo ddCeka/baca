@@ -485,6 +485,16 @@ fn run_app(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                             });
                         }
                     }
+                    KeyCode::Char('w') if app.mode == Mode::Content => {
+                        app.apply_pref_change(|c| {
+                            c.adjust_wpm(25);
+                        });
+                    }
+                    KeyCode::Char('W') if app.mode == Mode::Content => {
+                        app.apply_pref_change(|c| {
+                            c.adjust_wpm(-25);
+                        });
+                    }
                     KeyCode::Enter => {
                         if app.mode == Mode::FileList
                             && let Some(idx) = app.list_state.selected()

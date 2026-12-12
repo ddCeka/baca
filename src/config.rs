@@ -13,6 +13,8 @@ pub const MIN_PARAGRAPH_SPACING: u8 = 0;
 pub const MAX_PARAGRAPH_SPACING: u8 = 3;
 pub const MIN_MARGIN: u16 = 0;
 pub const MAX_MARGIN: u16 = 20;
+pub const MIN_WPM: u16 = 50;
+pub const MAX_WPM: u16 = 1000;
 
 fn default_paragraph_spacing() -> u8 {
     0
@@ -20,6 +22,10 @@ fn default_paragraph_spacing() -> u8 {
 
 fn default_margin() -> u16 {
     1
+}
+
+fn default_wpm() -> u16 {
+    200
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +43,8 @@ pub struct AppConfig {
     pub line_spacing: bool,
     #[serde(default)]
     pub justified: bool,
+    #[serde(default = "default_wpm")]
+    pub wpm: u16,
 }
 
 impl AppConfig {
@@ -71,6 +79,7 @@ impl AppConfig {
                         .paragraph_spacing
                         .clamp(MIN_PARAGRAPH_SPACING, MAX_PARAGRAPH_SPACING);
                     cfg.margin = cfg.margin.clamp(MIN_MARGIN, MAX_MARGIN);
+                    cfg.wpm = cfg.wpm.clamp(MIN_WPM, MAX_WPM);
                     return Ok((cfg, None));
                 }
                 Err(e) => {
@@ -96,6 +105,7 @@ impl AppConfig {
             margin: default_margin(),
             line_spacing: false,
             justified: false,
+            wpm: default_wpm(),
         })
     }
 
@@ -157,6 +167,15 @@ impl AppConfig {
             self.persist();
         }
         self.margin
+    }
+
+    pub fn adjust_wpm(&mut self, delta: i16) -> u16 {
+        let next = (self.wpm as i16 + delta).clamp(MIN_WPM as i16, MAX_WPM as i16) as u16;
+        if next != self.wpm {
+            self.wpm = next;
+            self.persist();
+        }
+        self.wpm
     }
 
     fn persist(&self) {

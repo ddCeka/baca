@@ -6,6 +6,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 
+use crate::reader::BookReader;
 use crate::{App, Mode};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
@@ -219,6 +220,7 @@ fn render_global_search_modal(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn render_toc_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let colors = app.colors;
+    let wpm = app.config.wpm;
     let percent_x = if area.width < 70 { 92 } else { 72 };
     let percent_y = if area.height < 20 { 85 } else { 75 };
     let popup_area = centered_rect(percent_x, percent_y, area);
@@ -268,14 +270,27 @@ fn render_toc_modal(f: &mut Frame, app: &mut App, area: Rect) {
                     Style::default().fg(colors.fg)
                 };
 
+                let words = app
+                    .reader
+                    .chapter_word_counts
+                    .get(item.chapter)
+                    .copied()
+                    .unwrap_or(0);
+                let meta = if words > 0 {
+                    format!(
+                        "  (Part {} • ~{})",
+                        item.chapter + 1,
+                        BookReader::format_reading_time(words, wpm)
+                    )
+                } else {
+                    format!("  (Part {})", item.chapter + 1)
+                };
+
                 ListItem::new(Line::from(vec![
                     Span::styled(marker, Style::default().fg(colors.accent_green).bold()),
                     Span::styled(indent, Style::default()),
                     Span::styled(item.label.as_str(), label_style),
-                    Span::styled(
-                        format!("  (Part {})", item.chapter + 1),
-                        Style::default().fg(colors.muted),
-                    ),
+                    Span::styled(meta, Style::default().fg(colors.muted)),
                 ]))
             })
             .collect()
@@ -456,6 +471,7 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
 fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
     let colors = app.colors;
     let prefs = app.layout_prefs();
+    let wpm = app.config.wpm;
 
     let outer_block = Block::default()
         .borders(Borders::ALL)
@@ -472,6 +488,19 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         let progress = app
             .reader
             .chapter_progress(target_width, visible_height, prefs);
+
+        let (chap_words, book_words) = app.reader.remaining_words();
+        let time_str = if book_words > 0 {
+            let chap_time = BookReader::format_reading_time(chap_words, wpm);
+            if app.reader.is_indexing() {
+                format!(" | ~{chap_time} left")
+            } else {
+                let book_time = BookReader::format_reading_time(book_words, wpm);
+                format!(" | ~{chap_time} left ({book_time} book)")
+            }
+        } else {
+            String::new()
+        };
 
         let mut badges = Vec::new();
         if app.reader.font_scale != 0 {
@@ -497,10 +526,11 @@ fn render_reader(f: &mut Frame, app: &mut App, area: Rect) {
         };
 
         format!(
-            " Part {}/{} | {}%{} ",
+            " Part {}/{} | {}%{}{} ",
             app.reader.current_chapter + 1,
             app.reader.total_chapters,
             progress,
+            time_str,
             badge_str
         )
     } else if app.reader.debug_mode && app.reader.is_loaded() {

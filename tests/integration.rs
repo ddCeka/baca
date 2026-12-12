@@ -34,6 +34,7 @@ fn mock_app(dir: PathBuf) -> App {
         margin: 1,
         line_spacing: false,
         justified: false,
+        wpm: 200,
     };
     let colors = config.active_colors();
     App {

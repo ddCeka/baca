@@ -31,17 +31,17 @@
 ## Navigation Improvements
 - [ ] Jump to specific chapter
   - [ ] Add chapter number input
-  - [ ] Quick chapter navigation
+  - [x] Quick chapter navigation
 - [x] Table of contents
   - [x] TOC view
   - [x] Chapter titles
   - [x] Section navigation
-- [ ] Progress tracking
+- [x] Progress tracking
   - [x] Chapter progress (Chapter X/Y)
   - [x] Progress percentage within chapter
-  - [ ] Reading time estimate
-  - [ ] Reading speed (words per minute)
-  - [ ] Time spent reading
+  - [x] Reading time estimate
+  - [x] Reading speed (words per minute)
+  - [x] Time spent reading
 - [ ] Book navigation
   - [x] Previous/next book in list
   - [x] Book list with last read time
